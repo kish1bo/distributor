@@ -10,7 +10,7 @@ REM Set environment
 call %VS_PATH%\VC\Auxiliary\Build\vcvarsall.bat x64
 
 REM Compile
-cl /std:c++17 /EHsc /I%MSVC_PATH%\include /I%WIN_KITS%\Include\10.0.22621.0\ucrt /I%WIN_KITS%\Include\10.0.22621.0\um /I%WIN_KITS%\Include\10.0.22621.0\shared src\main.cpp src\kernel.cpp src\console.cpp src\filesystem.cpp src\nano.cpp /Fe:jojo.exe /link /LIBPATH:%MSVC_PATH%\lib\x64 /LIBPATH:%WIN_KITS%\Lib\10.0.22621.0\ucrt\x64 /LIBPATH:%WIN_KITS%\Lib\10.0.22621.0\um\x64
+g++ -std=c++17 -Wall -Wextra -O2 src\main.cpp src\kernel.cpp src\console.cpp src\filesystem.cpp src\nano.cpp src\network_monitor.cpp src\instalator_tool.cpp src\sysctl.cpp -o jojo.exe
 if errorlevel 1 (
 	echo Build failed.
 	exit /b 1

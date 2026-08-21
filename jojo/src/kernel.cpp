@@ -6,6 +6,8 @@
 #include "sysctl.h"
 #include "instalator_tool.h"
 #include "nano.h"
+#include "script.h"
+#include "network_monitor.h"
 #include <fstream>
 #include <functional>
 #include <algorithm>
@@ -287,6 +289,7 @@ Kernel::~Kernel() = default;
 Sysctl sysctl;
 InstalatorTool instl;
 SystemUptime uptime;
+NetworkMonitor networkMonitor;
 
 std::string Kernel::hashPassword(const std::string& password) {
     return std::to_string(std::hash<std::string>{}(password));
@@ -300,7 +303,69 @@ void Kernel::boot() {
     SYSTEM_INFO sysInfo;
     GetNativeSystemInfo(&sysInfo);
     logs::log("System booted. Version: " + std::string(kProgramVersion) + ", Windows: " + detectWindowsVersion() + ", Arch: " + cpuArchName(sysInfo.wProcessorArchitecture));
+    try {
+        std::vector<std::filesystem::path> moduleDirectories = {
+            std::filesystem::current_path() / "downloads" / "package_repo",
+            std::filesystem::current_path() / "jojo" / "downloads" / "package_repo",
+            std::filesystem::current_path() / "src" / "jojo" / "usr" / "downloads" / "package_repo",
+            std::filesystem::current_path() / "jojo" / "src" / "jojo" / "usr" / "downloads" / "package_repo"
+        };
+        for (const auto& directory : moduleDirectories) {
+            if (!std::filesystem::exists(directory)) continue;
+            for (const auto& entry : std::filesystem::directory_iterator(directory)) {
+                if (entry.path().extension() == ".pkg") loadModulePackage(entry.path().string());
+            }
+        }
+    } catch (...) {
+        logs::log("Module scan failed during boot.");
+    }
     loadConfig();
+}
+
+bool Kernel::loadModulePackage(const std::string& packagePath) {
+    std::ifstream input(packagePath);
+    if (!input) return false;
+
+    std::string moduleName;
+    std::vector<std::pair<std::string, std::string>> moduleCommands;
+    std::string line;
+    while (std::getline(input, line)) {
+        const auto first = line.find_first_not_of(" \t\r\n");
+        if (first == std::string::npos || line[first] == '#') continue;
+        line = line.substr(first);
+        if (line.rfind("module ", 0) == 0) {
+            moduleName = line.substr(7);
+            continue;
+        }
+        if (line.rfind("command ", 0) == 0) {
+            std::string definition = line.substr(8);
+            const auto separator = definition.find_first_of(" \t");
+            if (separator != std::string::npos) {
+                const auto messageStart = definition.find_first_not_of(" \t", separator);
+                if (messageStart != std::string::npos) {
+                    moduleCommands.emplace_back(definition.substr(0, separator),
+                        definition.substr(messageStart));
+                }
+            }
+        }
+    }
+
+    if (moduleName.empty() || moduleCommands.empty()) return false;
+    if (moduleName == "network-monitor") registerNetworkMonitor();
+    for (const auto& command : moduleCommands) {
+        if (command.first.empty() || commands.find(command.first) != commands.end()) continue;
+        const std::string message = command.second;
+        addCommand(command.first, [moduleName, message](const Command&) {
+            Console::println("\033[1;32m[" + moduleName + "]\033[0m " + message);
+        }, SystemState::GUEST);
+    }
+    logs::log("Module '" + moduleName + "' loaded from " + packagePath + ".");
+    Console::println("\033[1;32mModule loaded: " + moduleName + "\033[0m");
+    return true;
+}
+
+void Kernel::registerNetworkMonitor() {
+    networkMonitor.registerCommands(this);
 }
 
 void Kernel::initCommands() {
@@ -409,9 +474,58 @@ void Kernel::run() { //main loop
         if (input == "exit") break;
         if (input.empty()) continue;
 
-        Command cmd = parseCommand(input);
-        handleCommand(cmd);
+        executeLine(input);
     }
+}
+
+bool Kernel::executeLine(const std::string& input) {
+    std::vector<std::pair<std::string, std::string>> parts;
+    size_t start = 0;
+    bool inQuotes = false;
+    char quote = 0;
+    for (size_t index = 0; index < input.size(); ++index) {
+        const char character = input[index];
+        if ((character == '"' || character == '\'') && (index == 0 || input[index - 1] != '\\')) {
+            if (inQuotes && character == quote) inQuotes = false;
+            else if (!inQuotes) { inQuotes = true; quote = character; }
+        }
+        if (inQuotes || index + 1 >= input.size()) continue;
+        if ((input[index] == '&' && input[index + 1] == '&') ||
+            (input[index] == '|' && input[index + 1] == '|')) {
+            parts.emplace_back(input.substr(start, index - start), input.substr(index, 2));
+            start = index + 2;
+            ++index;
+        }
+    }
+    parts.emplace_back(input.substr(start), "");
+
+    bool result = false;
+    bool shouldRun = true;
+    for (const auto& part : parts) {
+        if (shouldRun) {
+            Command command = parseCommand(part.first);
+            const auto found = commands.find(command.name);
+            if (command.name.empty()) {
+                result = false;
+            } else if (found == commands.end()) {
+                Console::errormsg("UNKNOWN_COMMAND", "Type 'help' for available commands.");
+                result = false;
+            } else if (found->second.requireRoot && !canAccessRootArea()) {
+                Console::errormsg("ACCES_DENIED", "Please login with a user with root/admin rights.");
+                result = false;
+            } else if (static_cast<int>(systemState) < static_cast<int>(found->second.minState)) {
+                Console::errormsg("MISSING_ACTION", "Please login first.");
+                result = false;
+            } else {
+                handleCommand(command);
+                result = true;
+            }
+        }
+        if (part.second == "&&") shouldRun = result;
+        else if (part.second == "||") shouldRun = !result;
+        else shouldRun = true;
+    }
+    return result;
 }
 
 bool Kernel::login(const std::string& username, const std::string& password) { //attempt to login with given credentials
@@ -536,7 +650,7 @@ void Kernel::cmdHelp(const Command& cmd) {
     Console::println("  user add <username> <password> [--admin] - Create a new user (admin/root only)");
     Console::println("  user del <username> - Delete a user (admin/root only)");
     Console::println("  user list - List users (admin/root only)");
-    Console::println("  where [.|..|/] - Show current directory");
+    Console::println("  where [text] - Search all visible files and directories");
     Console::println("  cd <directory> - Change directory");
     Console::println("  ls - List directory contents");
     Console::println("  mkdir <name> - Create directory");
@@ -545,7 +659,8 @@ void Kernel::cmdHelp(const Command& cmd) {
     Console::println("  read <file> - Read file content");
     Console::println("  write <file> <text...> - Overwrite file");
     Console::println("  append <file> <text...> - Append to file");
-    Console::println("  nano <file> - Open the file in the keyboard editor");
+    Console::println("  nano <file> [--hide|--unhide] - Open and optionally hide a file");
+    Console::println("  nano hide|unhide <file> - Change file visibility in where");
     Console::println("  rm <file> - Remove file");
     Console::println("  rmdir <directory> - Remove directory recursively");
     Console::println("  ps - List running processes (duplicates shown as xN)");
@@ -775,19 +890,62 @@ void Kernel::cmdAppend(const Command& cmd) { //append to file
 
 void Kernel::cmdNano(const Command& cmd) {
     if (cmd.args.empty()) {
-        Console::errormsg("MISSING_ACTION", "Usage: nano <file>");
+        Console::errormsg("MISSING_ACTION", "Usage: nano <file> [--hide|--unhide|-as_script]");
         return;
     }
 
+    std::string path = cmd.args[0];
+    bool visibilityChange = false;
+    bool hide = false;
+    bool runAsScript = false;
+    if (path == "hide" || path == "unhide") {
+        if (cmd.args.size() < 2) {
+            Console::errormsg("MISSING_ACTION", "Usage: nano hide|unhide <file>");
+            return;
+        }
+        path = cmd.args[1];
+        visibilityChange = true;
+        hide = cmd.args[0] == "hide";
+    } else if (cmd.args.size() > 1 && (cmd.args[1] == "--hide" || cmd.args[1] == "--unhide")) {
+        visibilityChange = true;
+        hide = cmd.args[1] == "--hide";
+    }
+    for (const auto& argument : cmd.args) {
+        if (argument == "-as_script" || argument == "--as-script") runAsScript = true;
+    }
+
+    if (runAsScript) {
+        std::string source;
+        std::string error;
+        if (!fileSystem->loadText(path, source, error)) {
+            Console::errormsg("SCRIPT", error);
+            return;
+        }
+        ScriptEngine engine([this](const std::string& line) { return executeLine(line); });
+        if (!engine.run(source, error)) Console::errormsg("SCRIPT", error);
+        else Console::println("Script completed: " + path);
+        return;
+    }
+
+    if (visibilityChange) {
+        std::string error;
+        if (!fileSystem->setHidden(path, hide, error)) {
+            Console::errormsg("NANO", error);
+            return;
+        }
+        Console::println(std::string("NANO: file ") + (hide ? "hidden from" : "visible to") + " where.");
+        if (cmd.args[0] == "hide" || cmd.args[0] == "unhide") return;
+    }
+
     NanoEditor editor;
-    editor.edit(cmd.args[0],
+    editor.edit(path,
         [this](const std::string& path, std::string& content, std::string& error) {
             return fileSystem->loadText(path, content, error);
         },
         [this](const std::string& path, const std::string& content, std::string& error) {
             return fileSystem->saveText(path, content, error);
         });
-    logs::log("File '" + cmd.args[0] + "' opened in nano.");
+    logs::log("File '" + path + "' opened in nano.");
 }
 
 void Kernel::cmdProcesses(const Command& cmd) { //list running processes, showing duplicates as xN
@@ -947,16 +1105,16 @@ void Kernel::printVersionPage() const { //print version information
     }
 
     Console::clear();
-    Console::println("");
-    Console::println("            \033[48;2;8;20;64m\033[97m   *        *       *        *        \033[0m");
-    Console::println("            \033[48;2;12;34;92m\033[97m      *         *         *           \033[0m");
-    Console::println("            \033[48;2;20;52;130m      \033[97m*   \033[48;2;255;221;87m      \033[48;2;20;52;130m      \033[97m*      \033[0m");
-    Console::println("            \033[48;2;24;72;154m    \033[97m*  \033[48;2;255;221;87m          \033[48;2;24;72;154m    \033[97m*    \033[0m");
-    Console::println("            \033[48;2;26;89;170m   \033[48;2;255;221;87m          \033[48;2;26;89;170m   \033[48;2;255;221;87m  \033[48;2;26;89;170m   \033[97m*    \033[0m");
-    Console::println("            \033[48;2;28;106;188m   \033[48;2;255;221;87m          \033[48;2;28;106;188m    \033[48;2;255;221;87m \033[48;2;28;106;188m    \033[97m *  \033[0m");
-    Console::println("            \033[48;2;40;132;204m    \033[48;2;255;221;87m        \033[48;2;40;132;204m    \033[48;2;255;221;87m \033[48;2;40;132;204m    \033[97m*   \033[0m");
-    Console::println("            \033[48;2;58;162;218m      \033[48;2;255;221;87m      \033[48;2;58;162;218m      \033[97m*     *\033[0m");
-    Console::println("");
+    Console::println("\033[1;36m+======================================================+\033[0m");
+    Console::println("\033[1;36m|                 J O J O   O S                       |\033[0m");
+    Console::println("\033[1;36m|                                                      |\033[0m");
+    Console::println("\033[1;33m|                 JJJJJJJJJJJ                          |\033[0m");
+    Console::println("\033[1;33m|                       J                              |\033[0m");
+    Console::println("\033[1;33m|                       J                              |\033[0m");
+    Console::println("\033[1;33m|                 J     J                              |\033[0m");
+    Console::println("\033[1;33m|                  JJJJJ                               |\033[0m");
+    Console::println("\033[1;36m|                                                      |\033[0m");
+    Console::println("\033[1;36m+======================================================+\033[0m");
     Console::println("\033[1mProgram\033[0m");
     Console::println(std::string("  Version          : v") + kProgramVersion);
     Console::println("  Runtime mode     : normal");
@@ -1013,6 +1171,7 @@ void Kernel::addUser(const std::string& username, const std::string& password, b
     if (userExists(username)) {
         return;
     }
+
     User u;
     u.username = username;
     u.passwordHash = hashPassword(password);
@@ -1021,6 +1180,10 @@ void Kernel::addUser(const std::string& username, const std::string& password, b
     users.push_back(u);
     saveUsers();
     logs::log("New user added: " + username + (isAdmin ? " (admin)" : ""));
+}
+
+std::string Kernel::currentPathLabel() const {
+    return fileSystem ? fileSystem->currentPathLabel() : "/";
 }
 
 void Kernel::loadConfig() {

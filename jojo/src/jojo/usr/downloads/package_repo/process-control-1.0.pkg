@@ -1,0 +1,3 @@
+# JOJO declarative module package
+module process-control
+command processinfo Process control module is active.

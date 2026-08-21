@@ -5,6 +5,7 @@
 #include <cctype>
 #include <fstream>
 #include <iostream>
+#include <set>
 #include <vector>
 
 namespace {
@@ -12,6 +13,13 @@ namespace {
         std::transform(input.begin(), input.end(), input.begin(),
             [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
         return input;
+    }
+
+    std::string trimWhitespace(std::string value) {
+        const auto first = value.find_first_not_of(" \t\r\n");
+        if (first == std::string::npos) return {};
+        const auto last = value.find_last_not_of(" \t\r\n");
+        return value.substr(first, last - first + 1);
     }
 }
 
@@ -123,12 +131,23 @@ void FileSystem::syncToPermissions() {
     }
 }
 
+std::string FileSystem::currentPathLabel() const {
+    const fs::path boundary = activeBoundary();
+    const std::string relative = fs::relative(current, boundary).generic_string();
+    return relative.empty() || relative == "." ? "/" : "/" + relative;
+}
+
 void FileSystem::registerCommands(Kernel* kernel) {
     if (!kernel) return;
     // register filesystem related commands; require logged-in user
     kernel->addCommand("where", [this](const Command& cmd) {
-        std::string path = cmd.args.empty() ? "." : cmd.args[0];
-        this->pwd(path);
+        if (cmd.args.empty()) {
+            this->pwd();
+            return;
+        }
+        std::string query = cmd.args[0];
+        for (size_t index = 1; index < cmd.args.size(); ++index) query += " " + cmd.args[index];
+        this->find(query);
     }, SystemState::GUEST);
 
     kernel->addCommand("ls", [this](const Command&){ this->ls(); }, SystemState::GUEST);
@@ -145,6 +164,84 @@ void FileSystem::registerCommands(Kernel* kernel) {
     kernel->addCommand("read", [this](const Command& cmd){ this->readFile(cmd.args.empty() ? "" : cmd.args[0]); }, SystemState::GUEST);
     kernel->addCommand("write", [this](const Command& cmd){ if (cmd.args.size() < 2) { Console::errormsg("MISSING_ACTION","WRITE: file text required"); return; } std::string text; for (size_t i=1;i<cmd.args.size();++i){ if (i>1) text += " "; text += cmd.args[i]; } this->writeFile(cmd.args[0], text, false); }, SystemState::GUEST);
     kernel->addCommand("append", [this](const Command& cmd){ if (cmd.args.size() < 2) { Console::errormsg("MISSING_ACTION","APPEND: file text required"); return; } std::string text; for (size_t i=1;i<cmd.args.size();++i){ if (i>1) text += " "; text += cmd.args[i]; } this->writeFile(cmd.args[0], text, true); }, SystemState::GUEST);
+}
+
+fs::path FileSystem::hiddenMetadataPath() const {
+    return activeBoundary() / ".jojo_hidden";
+}
+
+bool FileSystem::isHidden(const fs::path& target) const {
+    std::ifstream in(hiddenMetadataPath());
+    if (!in) return false;
+    fs::path relative = fs::relative(fs::weakly_canonical(target), activeBoundary());
+    std::string wanted = relative.generic_string();
+    std::string line;
+    while (std::getline(in, line)) {
+        line = trimWhitespace(line);
+        if (line == wanted || (wanted.size() > line.size() &&
+            wanted.compare(0, line.size(), line) == 0 && wanted[line.size()] == '/')) return true;
+    }
+    return false;
+}
+
+bool FileSystem::setHidden(const std::string& target, bool hidden, std::string& error) {
+    if (!isLoggedIn()) { error = "NANO: access denied"; return false; }
+    if (target.empty()) { error = "NANO: file name required"; return false; }
+    syncToPermissions();
+    fs::path targetPath = resolvePath(target);
+    if (!isInsideBoundary(targetPath, activeBoundary())) { error = "NANO: access denied"; return false; }
+    if (!fs::exists(targetPath)) { error = "NANO: file not found"; return false; }
+    if (targetPath.filename() == ".jojo_hidden") { error = "NANO: invalid hidden target"; return false; }
+
+    fs::path metadata = hiddenMetadataPath();
+    std::set<std::string> entries;
+    std::ifstream in(metadata);
+    std::string line;
+    while (std::getline(in, line)) {
+        line = trimWhitespace(line);
+        if (!line.empty()) entries.insert(line);
+    }
+    std::string relative = fs::relative(targetPath, activeBoundary()).generic_string();
+    if (hidden) entries.insert(relative);
+    else entries.erase(relative);
+
+    std::ofstream out(metadata, std::ios::trunc);
+    if (!out) { error = "NANO: cannot update hidden metadata"; return false; }
+    for (const auto& entry : entries) out << entry << "\n";
+    return true;
+}
+
+void FileSystem::find(const std::string& query) {
+    if (!isLoggedIn()) {
+        Console::errormsg("ACCES_DENIED", "WHERE: access denied");
+        return;
+    }
+    syncToPermissions();
+    std::string needle = toLowerCopy(query);
+    Console::println("\033[1;36m+---------------- WHERE ----------------+\033[0m");
+    Console::println("\033[1;36m| Search: \033[0m" + (query.empty() ? "*" : query));
+    Console::println("\033[1;36m+---------------------------------------+\033[0m");
+
+    size_t count = 0;
+    fs::path boundary = activeBoundary();
+    try {
+        for (const auto& entry : fs::recursive_directory_iterator(boundary)) {
+            if (isHidden(entry.path()) || entry.path().filename() == ".jojo_hidden") continue;
+            std::string name = toLowerCopy(entry.path().filename().string());
+            if (!needle.empty() && needle != "." && name.find(needle) == std::string::npos) continue;
+            std::string relative = fs::relative(entry.path(), boundary).generic_string();
+            Console::println(std::string("  \033[33m") +
+                (entry.is_directory() ? "DIR " : "FILE") +
+                "\033[0m  " + relative);
+            ++count;
+        }
+    } catch (const fs::filesystem_error&) {
+        Console::errormsg("IO_ERROR", "WHERE: could not scan the filesystem");
+        return;
+    }
+    if (count == 0) Console::println("  \033[90mNo matching entries.\033[0m");
+    Console::println("\033[1;36m+---------------------------------------+\033[0m");
+    Console::println("Found: " + std::to_string(count));
 }
 
 void FileSystem::pwd(const std::string& path) {
@@ -182,6 +279,7 @@ void FileSystem::ls() {
 
     std::vector<std::string> entries;
     for (const auto& entry : fs::directory_iterator(current)) {
+        if (entry.path().filename() == ".jojo_hidden") continue;
         entries.push_back(entry.path().filename().string());
     }
     std::sort(entries.begin(), entries.end());

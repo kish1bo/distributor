@@ -13,6 +13,7 @@ public:
     explicit FileSystem(Kernel* kernel);
 
     void pwd(const std::string& path = ".");
+    void find(const std::string& query);
     void ls();
     void mkdir(const std::string& name);
     void mkfile(const std::string& name, const std::string& format);
@@ -23,7 +24,10 @@ public:
     void writeFile(const std::string& target, const std::string& content, bool append);
     bool loadText(const std::string& target, std::string& content, std::string& error);
     bool saveText(const std::string& target, const std::string& content, std::string& error);
+    bool setHidden(const std::string& target, bool hidden, std::string& error);
+    bool isHidden(const fs::path& target) const;
     void syncToPermissions();
+    std::string currentPathLabel() const;
 
     // register interactive commands into kernel
     void registerCommands(class Kernel* kernel);
@@ -40,6 +44,7 @@ private:
     fs::path activeBoundary() const;
     bool isInsideBoundary(const fs::path& path, const fs::path& boundary) const;
     fs::path resolvePath(const std::string& input) const;
+    fs::path hiddenMetadataPath() const;
     std::string extensionFromFormat(const std::string& format) const;
     std::string defaultContentForExtension(const std::string& extension) const;
 };

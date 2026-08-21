@@ -1,0 +1,9 @@
+# JOJO declarative module package
+module network-monitor
+command netstatus Network monitor status.
+command netinterfaces Network interface details.
+command netping Send ICMP ping to a host.
+command netdns Resolve a host using DNS.
+command netroute Display the routing table.
+command netconnections Display active TCP connections.
+command nethelp Show network-monitor commands.

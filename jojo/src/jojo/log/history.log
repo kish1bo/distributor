@@ -20,3 +20,92 @@
 [2026-07-31 15:49:32] User 'roman' logged in.
 [2026-07-31 15:49:32] Startup config executed from C:\Users\User\OneDrive\Desktop\distributor\jojo\src\jojo\var\config.txt.
 [2026-07-31 15:51:35] File 'config.txt' opened in nano.
+[2026-07-31 17:13:04] System booted. Version: 0.3.3, Windows: Windows 10.0 (build 26200), Arch: x64
+[2026-07-31 17:13:04] Module 'hello' loaded from C:\Users\User\OneDrive\Desktop\distributor\jojo\src\jojo\downloads\package_repo\hello-1.0.pkg.
+[2026-07-31 17:13:04] Module 'network-monitor' loaded from C:\Users\User\OneDrive\Desktop\distributor\jojo\src\jojo\downloads\package_repo\network-monitor-1.0.pkg.
+[2026-07-31 17:13:04] Module 'process-control' loaded from C:\Users\User\OneDrive\Desktop\distributor\jojo\src\jojo\downloads\package_repo\process-control-1.0.pkg.
+[2026-07-31 17:13:04] Module 'user-management' loaded from C:\Users\User\OneDrive\Desktop\distributor\jojo\src\jojo\downloads\package_repo\user-management-1.0.pkg.
+[2026-07-31 17:13:04] User 'roman' logged in.
+[2026-07-31 17:13:04] Startup config executed from C:\Users\User\OneDrive\Desktop\distributor\jojo\src\jojo\var\config.txt.
+[2026-07-31 17:14:21] File 'var/config.txt' opened in nano.
+[2026-07-31 17:17:24] File 'kernel.cpp' opened in nano.
+[2026-07-31 20:02:22] Module 'network-monitor' loaded from C:\Users\User\OneDrive\Desktop\distributor\jojo\src\downloads\package_repo\network-monitor-1.2.0.pkg.
+[2026-07-31 20:14:22] System booted. Version: 0.3.3, Windows: Windows 10.0 (build 26200), Arch: x64
+[2026-07-31 20:14:22] Module 'network-monitor' loaded from C:\Users\User\OneDrive\Desktop\distributor\jojo\src\downloads\package_repo\network-monitor-1.2.0.pkg.
+[2026-07-31 20:14:22] Module 'hello' loaded from C:\Users\User\OneDrive\Desktop\distributor\jojo\src\jojo\downloads\package_repo\hello-1.0.pkg.
+[2026-07-31 20:14:22] Module 'network-monitor' loaded from C:\Users\User\OneDrive\Desktop\distributor\jojo\src\jojo\downloads\package_repo\network-monitor-1.0.pkg.
+[2026-07-31 20:14:22] Module 'process-control' loaded from C:\Users\User\OneDrive\Desktop\distributor\jojo\src\jojo\downloads\package_repo\process-control-1.0.pkg.
+[2026-07-31 20:14:22] Module 'user-management' loaded from C:\Users\User\OneDrive\Desktop\distributor\jojo\src\jojo\downloads\package_repo\user-management-1.0.pkg.
+[2026-07-31 20:14:22] User 'roman' logged in.
+[2026-07-31 20:14:22] Startup config executed from C:\Users\User\OneDrive\Desktop\distributor\jojo\src\jojo\var\config.txt.
+[2026-07-31 20:22:16] System booted. Version: 0.3.3, Windows: Windows 10.0 (build 26200), Arch: x64
+[2026-07-31 20:22:16] Module 'network-monitor' loaded from C:\Users\User\OneDrive\Desktop\distributor\jojo\src\downloads\package_repo\network-monitor-1.2.0.pkg.
+[2026-07-31 20:22:16] Module 'hello' loaded from C:\Users\User\OneDrive\Desktop\distributor\jojo\src\jojo\downloads\package_repo\hello-1.0.pkg.
+[2026-07-31 20:22:16] Module 'network-monitor' loaded from C:\Users\User\OneDrive\Desktop\distributor\jojo\src\jojo\downloads\package_repo\network-monitor-1.0.pkg.
+[2026-07-31 20:22:16] Module 'process-control' loaded from C:\Users\User\OneDrive\Desktop\distributor\jojo\src\jojo\downloads\package_repo\process-control-1.0.pkg.
+[2026-07-31 20:22:16] Module 'user-management' loaded from C:\Users\User\OneDrive\Desktop\distributor\jojo\src\jojo\downloads\package_repo\user-management-1.0.pkg.
+[2026-07-31 20:22:16] User 'roman' logged in.
+[2026-07-31 20:22:16] Startup config executed from C:\Users\User\OneDrive\Desktop\distributor\jojo\src\jojo\var\config.txt.
+[2026-08-02 13:13:03] System booted. Version: 0.3.3, Windows: Windows 10.0 (build 26200), Arch: x64
+[2026-08-02 13:13:03] Module 'network-monitor' loaded from C:\Users\User\OneDrive\Desktop\distributor\jojo\src\downloads\package_repo\network-monitor-1.2.0.pkg.
+[2026-08-02 13:13:03] Module 'hello' loaded from C:\Users\User\OneDrive\Desktop\distributor\jojo\src\jojo\downloads\package_repo\hello-1.0.pkg.
+[2026-08-02 13:13:03] Module 'network-monitor' loaded from C:\Users\User\OneDrive\Desktop\distributor\jojo\src\jojo\downloads\package_repo\network-monitor-1.0.pkg.
+[2026-08-02 13:13:03] Module 'process-control' loaded from C:\Users\User\OneDrive\Desktop\distributor\jojo\src\jojo\downloads\package_repo\process-control-1.0.pkg.
+[2026-08-02 13:13:03] Module 'user-management' loaded from C:\Users\User\OneDrive\Desktop\distributor\jojo\src\jojo\downloads\package_repo\user-management-1.0.pkg.
+[2026-08-02 13:13:03] User 'roman' logged in.
+[2026-08-02 13:13:03] Startup config executed from C:\Users\User\OneDrive\Desktop\distributor\jojo\src\jojo\var\config.txt.
+[2026-08-02 13:17:18] File 'nano.h' opened in nano.
+[2026-08-02 14:20:02] System booted. Version: 0.3.3, Windows: Windows 10.0 (build 26200), Arch: x64
+[2026-08-02 14:20:02] Module 'network-monitor' loaded from C:\Users\User\OneDrive\Desktop\distributor\jojo\src\downloads\package_repo\network-monitor-1.2.0.pkg.
+[2026-08-02 14:20:02] Module 'hello' loaded from C:\Users\User\OneDrive\Desktop\distributor\jojo\src\jojo\downloads\package_repo\hello-1.0.pkg.
+[2026-08-02 14:20:02] Module 'network-monitor' loaded from C:\Users\User\OneDrive\Desktop\distributor\jojo\src\jojo\downloads\package_repo\network-monitor-1.0.pkg.
+[2026-08-02 14:20:02] Module 'process-control' loaded from C:\Users\User\OneDrive\Desktop\distributor\jojo\src\jojo\downloads\package_repo\process-control-1.0.pkg.
+[2026-08-02 14:20:02] Module 'user-management' loaded from C:\Users\User\OneDrive\Desktop\distributor\jojo\src\jojo\downloads\package_repo\user-management-1.0.pkg.
+[2026-08-02 14:20:02] User 'roman' logged in.
+[2026-08-02 14:20:02] Startup config executed from C:\Users\User\OneDrive\Desktop\distributor\jojo\src\jojo\var\config.txt.
+[2026-08-02 14:25:30] File 'config.txt' opened in nano.
+[2026-08-02 14:27:16] File 'config.txt' opened in nano.
+[2026-08-02 14:27:32] System booted. Version: 0.3.3, Windows: Windows 10.0 (build 26200), Arch: x64
+[2026-08-02 14:27:32] Module 'network-monitor' loaded from C:\Users\User\OneDrive\Desktop\distributor\jojo\src\downloads\package_repo\network-monitor-1.2.0.pkg.
+[2026-08-02 14:27:32] Module 'hello' loaded from C:\Users\User\OneDrive\Desktop\distributor\jojo\src\jojo\downloads\package_repo\hello-1.0.pkg.
+[2026-08-02 14:27:32] Module 'network-monitor' loaded from C:\Users\User\OneDrive\Desktop\distributor\jojo\src\jojo\downloads\package_repo\network-monitor-1.0.pkg.
+[2026-08-02 14:27:32] Module 'process-control' loaded from C:\Users\User\OneDrive\Desktop\distributor\jojo\src\jojo\downloads\package_repo\process-control-1.0.pkg.
+[2026-08-02 14:27:32] Module 'user-management' loaded from C:\Users\User\OneDrive\Desktop\distributor\jojo\src\jojo\downloads\package_repo\user-management-1.0.pkg.
+[2026-08-02 14:27:32] Someone tries to log in with natalia1111
+[2026-08-02 14:27:32] User '' logged in.
+[2026-08-02 14:27:32] Startup config executed from C:\Users\User\OneDrive\Desktop\distributor\jojo\src\jojo\var\config.txt.
+[2026-08-02 14:28:44] User 'roman' logged in.
+[2026-08-02 14:30:20] File 'config.txt' opened in nano.
+[2026-08-02 14:39:36] File 'kernel.cpp' opened in nano.
+[2026-08-02 14:42:38] Process list viewed.
+[2026-08-11 23:21:30] System booted. Version: 0.3.3, Windows: Windows 10.0 (build 26200), Arch: x64
+[2026-08-11 23:21:30] Module 'network-monitor' loaded from C:\Users\User\OneDrive\Desktop\distributor\jojo\src\downloads\package_repo\network-monitor-1.2.0.pkg.
+[2026-08-11 23:21:30] Module 'hello' loaded from C:\Users\User\OneDrive\Desktop\distributor\jojo\src\jojo\downloads\package_repo\hello-1.0.pkg.
+[2026-08-11 23:21:30] Module 'network-monitor' loaded from C:\Users\User\OneDrive\Desktop\distributor\jojo\src\jojo\downloads\package_repo\network-monitor-1.0.pkg.
+[2026-08-11 23:21:30] Module 'process-control' loaded from C:\Users\User\OneDrive\Desktop\distributor\jojo\src\jojo\downloads\package_repo\process-control-1.0.pkg.
+[2026-08-11 23:21:30] Module 'user-management' loaded from C:\Users\User\OneDrive\Desktop\distributor\jojo\src\jojo\downloads\package_repo\user-management-1.0.pkg.
+[2026-08-11 23:21:30] User 'roman' logged in.
+[2026-08-11 23:21:30] Startup config executed from C:\Users\User\OneDrive\Desktop\distributor\jojo\src\jojo\var\config.txt.
+[2026-08-11 23:24:38] File 'config.txt' opened in nano.
+[2026-08-11 23:25:13] Process list viewed.
+[2026-08-11 23:27:30] User 'roman' checked whoiam.
+[2026-08-11 23:27:58] Admin roman granted root to natalia
+[2026-08-19 20:06:20] System booted. Version: 0.3.3, Windows: Windows 10.0 (build 26200), Arch: x64
+[2026-08-19 20:06:20] Module 'network-monitor' loaded from C:\Users\User\OneDrive\Desktop\distributor\jojo\src\downloads\package_repo\network-monitor-1.2.0.pkg.
+[2026-08-19 20:06:20] Module 'hello' loaded from C:\Users\User\OneDrive\Desktop\distributor\jojo\src\jojo\downloads\package_repo\hello-1.0.pkg.
+[2026-08-19 20:06:20] Module 'network-monitor' loaded from C:\Users\User\OneDrive\Desktop\distributor\jojo\src\jojo\downloads\package_repo\network-monitor-1.0.pkg.
+[2026-08-19 20:06:20] Module 'process-control' loaded from C:\Users\User\OneDrive\Desktop\distributor\jojo\src\jojo\downloads\package_repo\process-control-1.0.pkg.
+[2026-08-19 20:06:20] Module 'user-management' loaded from C:\Users\User\OneDrive\Desktop\distributor\jojo\src\jojo\downloads\package_repo\user-management-1.0.pkg.
+[2026-08-19 20:06:54] User 'roman' logged in.
+[2026-08-19 20:10:34] File 'test.txt' opened in nano.
+[2026-08-21 23:43:52] System booted. Version: 0.3.3, Windows: Windows 10.0 (build 26200), Arch: x64
+[2026-08-21 23:43:52] Module 'network-monitor' loaded from C:\Users\User\OneDrive\Desktop\distributor\jojo\src\downloads\package_repo\network-monitor-1.2.0.pkg.
+[2026-08-21 23:44:02] User 'roman' logged in.
+[2026-08-21 23:47:52] File 'config.txt' opened in nano.
+[2026-08-21 23:48:48] File 'config.txt' opened in nano.
+[2026-08-21 23:49:52] File 'config.txt' opened in nano.
+[2026-08-21 23:50:07] User '' logged out.
+[2026-08-21 23:51:54] User 'roman' logged in.
+[2026-08-21 23:52:40] User '' logged out.
+[2026-08-21 23:55:33] User 'roman' logged in.
+[2026-08-21 23:56:48] File 'sysctl.h' opened in nano.

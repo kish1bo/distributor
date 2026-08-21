@@ -25,6 +25,19 @@ struct PackageInfo {
     std::string entry;
 };
 
+static fs::path packageDataDirectory() {
+    const std::vector<fs::path> candidates = {
+        fs::current_path() / "src" / "jojo" / "usr" / "downloads",
+        fs::current_path() / "jojo" / "src" / "jojo" / "usr" / "downloads",
+        fs::current_path() / "downloads",
+        fs::current_path() / "jojo" / "downloads"
+    };
+    for (const auto& candidate : candidates) {
+        if (fs::exists(candidate / "packages.json")) return candidate;
+    }
+    return candidates.front();
+}
+
 static std::string trim(const std::string& value) {
     size_t start = 0;
     while (start < value.size() && std::isspace(static_cast<unsigned char>(value[start]))) {
@@ -155,9 +168,7 @@ static bool parsePackageIndex(const std::string& content, std::vector<PackageInf
 static std::vector<PackageInfo> loadPackageIndex() {
     std::vector<PackageInfo> packages;
     std::vector<fs::path> candidates;
-    candidates.push_back(fs::current_path() / "downloads" / "packages.json");
-    candidates.push_back(fs::current_path() / "jojo" / "downloads" / "packages.json");
-    candidates.push_back(fs::current_path() / "downloads" / "packages.json");
+    candidates.push_back(packageDataDirectory() / "packages.json");
     // also try executable dir
     try {
         char exeBuf[MAX_PATH];
@@ -185,7 +196,7 @@ static std::vector<PackageInfo> loadPackageIndex() {
 
 static std::vector<std::string> loadInstalledPackages() {
     std::vector<std::string> installed;
-    fs::path installedPath = fs::current_path() / "downloads" / "installed_packages.txt";
+    fs::path installedPath = packageDataDirectory() / "installed_packages.txt";
     std::ifstream in(installedPath);
     if (!in) {
         return installed;
@@ -201,7 +212,7 @@ static std::vector<std::string> loadInstalledPackages() {
 }
 
 static bool saveInstalledPackages(const std::vector<std::string>& installed) {
-    fs::path installedPath = fs::current_path() / "downloads" / "installed_packages.txt";
+    fs::path installedPath = packageDataDirectory() / "installed_packages.txt";
     std::ofstream out(installedPath, std::ios::trunc);
     if (!out) {
         return false;
@@ -346,7 +357,7 @@ void InstalatorTool::listAvailable() const {
     auto installed = loadInstalledPackages();
     Console::println("Available packages:");
     if (packages.empty()) {
-        Console::println("  No package repository found. Create downloads/packages.json.");
+        Console::println("  No package repository found. Create src/jojo/usr/downloads/packages.json.");
         return;
     }
     for (const auto& pkg : packages) {
@@ -435,7 +446,7 @@ void InstalatorTool::install(const std::vector<std::string>& args) {
     }
 
     Console::println("Preparing installation of '" + selected->name + "'...");
-    fs::path packageDir = fs::current_path() / "downloads" / "package_repo";
+    fs::path packageDir = packageDataDirectory() / "package_repo";
     fs::create_directories(packageDir);
     std::string filename = filenameFromUrl(selected->url, selected->name, selected->version);
     fs::path destination = packageDir / filename;
@@ -443,6 +454,12 @@ void InstalatorTool::install(const std::vector<std::string>& args) {
     Console::println("Downloading package from " + selected->url + "...");
     if (!downloadFile(selected->url, destination)) {
         Console::errormsg("DOWNLOAD_FAILED", "Failed to download package from " + selected->url);
+        return;
+    }
+
+    if (g_kernel && !g_kernel->loadModulePackage(destination.string())) {
+        Console::errormsg("INVALID_PACKAGE", "Package has no valid module manifest.");
+        fs::remove(destination);
         return;
     }
 

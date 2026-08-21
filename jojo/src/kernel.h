@@ -6,7 +6,7 @@
 #include <unordered_map>
 #include <vector>
 
-#define VERSION = "0.3.1";
+#define VERSION "0.3.3"
 
 struct User {
     std::string username;
@@ -74,9 +74,12 @@ public:
     void loadUsers();
     void saveUsers();
     void loadConfig();
+    bool loadModulePackage(const std::string& packagePath);
+    void registerNetworkMonitor();
     bool userExists(const std::string& login) const;
     void boot();
     void run();
+    bool executeLine(const std::string& input);
     void initCommands();
     void handleCommand(const Command& cmd);
 
@@ -88,6 +91,7 @@ public:
     bool canAccessRootArea() const;
     std::string currentUsername() const;
     std::string currentRoleLabel() const;
+    std::string currentPathLabel() const;
     SystemState getSystemState() const { return systemState; }
 };
 

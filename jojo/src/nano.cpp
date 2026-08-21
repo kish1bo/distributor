@@ -4,6 +4,8 @@
 #include <iostream>
 #include <sstream>
 #include <vector>
+#include <cstdlib>
+#include <fstream>
 
 namespace {
     void draw(const std::string& path, const std::vector<std::string>& lines,
@@ -60,6 +62,10 @@ bool NanoEditor::edit(const std::string& path, const LoadFile& loadFile, const S
     std::string status;
     bool running = true;
 
+    std::string compilerCmd;
+    if (const char* env = std::getenv("JOJO_COMPILER")) compilerCmd = env;
+    else compilerCmd = "g++ \"{path}\" -o \"{path}.exe\"";
+
     while (running) {
         if (row >= lines.size()) row = lines.size() - 1;
         if (column > lines[row].size()) column = lines[row].size();
@@ -104,6 +110,35 @@ bool NanoEditor::edit(const std::string& path, const LoadFile& loadFile, const S
             }
         } else if (key == 7) {
             status = "Ctrl+O Save  |  Ctrl+X Exit  |  Arrows move  |  Enter new line";
+        } else if (key == 2) {
+            // Ctrl+B: compile using configured compiler command
+            std::string output;
+            for (const auto& currentLine : lines) output += currentLine + "\n";
+            if (!saveFile(path, output, error)) {
+                status = error;
+                continue;
+            }
+
+            std::string cmd = compilerCmd;
+            auto pos = cmd.find("{path}");
+            if (pos != std::string::npos) cmd.replace(pos, 6, path);
+
+            std::string logPath = path + ".compile.log";
+            cmd += " > \"" + logPath + "\" 2>&1";
+
+            status = "Compiling...";
+            std::cout << "\r"; std::cout.flush();
+            int rc = std::system(cmd.c_str());
+            if (rc == 0) {
+                status = "Compiled successfully";
+            } else {
+                // Try to show a short preview of the log in the status
+                std::ifstream ifs(logPath);
+                std::string firstLine;
+                if (ifs.good()) std::getline(ifs, firstLine);
+                if (!firstLine.empty()) status = std::string("Compile failed: ") + firstLine;
+                else status = std::string("Compile failed; see ") + logPath;
+            }
         } else if (key == 8) {
             if (column > 0) {
                 lines[row].erase(--column, 1);
