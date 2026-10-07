@@ -419,6 +419,10 @@ void InstalatorTool::showInfo(const std::string& package) const {
 }
 
 void InstalatorTool::install(const std::vector<std::string>& args) {
+    if (g_kernel && !g_kernel->canAccessRootArea()) {
+        Console::errormsg("ACCES_DENIED", "Package installation requires root/admin rights.");
+        return;
+    }
     if (args.empty()) {
         Console::println("Usage: install <package>");
         return;
@@ -477,7 +481,9 @@ void InstalatorTool::install(const std::vector<std::string>& args) {
                         std::string password = toks[2];
                         bool isAdmin = (toks.size() > 3 && (toks[3] == "1" || toLower(toks[3]) == "true"));
                         if (g_kernel) {
-                            g_kernel->addUser(username, password, isAdmin);
+                            if (!g_kernel->addUser(username, password, isAdmin)) {
+                                Console::errormsg("USER_ERROR", "Package user could not be created: " + username);
+                            }
                         } else {
                             fs::path usersPath = fs::current_path() / "var" / "users.txt";
                             fs::create_directories(usersPath.parent_path());
@@ -513,6 +519,10 @@ void InstalatorTool::install(const std::vector<std::string>& args) {
 }
 
 void InstalatorTool::uninstall(const std::string& package) {
+    if (g_kernel && !g_kernel->canAccessRootArea()) {
+        Console::errormsg("ACCES_DENIED", "Package removal requires root/admin rights.");
+        return;
+    }
     if (package.empty()) {
         Console::println("Usage: uninstall <package>");
         return;
@@ -608,8 +618,8 @@ void InstalatorTool::run() {
 void InstalatorTool::registerCommands(Kernel* kernel) {
     if (!kernel) return;
     kernel->addCommand("instalator", [this](const Command&){ this->run(); }, SystemState::GUEST);
-    kernel->addCommand("install", [this](const Command& cmd){ this->install(cmd.args); }, SystemState::GUEST);
-    kernel->addCommand("uninstall", [this](const Command& cmd){ if (cmd.args.empty()) { Console::println("Usage: uninstall <package>"); return; } this->uninstall(cmd.args[0]); }, SystemState::GUEST);
+    kernel->addCommand("install", [this](const Command& cmd){ this->install(cmd.args); }, SystemState::GUEST, true, "package-manager");
+    kernel->addCommand("uninstall", [this](const Command& cmd){ if (cmd.args.empty()) { Console::println("Usage: uninstall <package>"); return; } this->uninstall(cmd.args[0]); }, SystemState::GUEST, true, "package-manager");
     kernel->addCommand("list", [this](const Command& cmd){ if (!cmd.args.empty() && toLower(cmd.args[0]) == "installed") { this->listInstalled(); } else { this->listAvailable(); } }, SystemState::GUEST);
     kernel->addCommand("search", [this](const Command& cmd){ if (cmd.args.empty()) { Console::println("Usage: search <term>"); return; } this->search(cmd.args[0]); }, SystemState::GUEST);
     kernel->addCommand("info", [this](const Command& cmd){ if (cmd.args.empty()) { Console::println("Usage: info <package>"); return; } this->showInfo(cmd.args[0]); }, SystemState::GUEST);

@@ -37,6 +37,12 @@ namespace Console {
     else if(systemState == SystemState::GUEST){                                                                 //
         return "\033[36m" + g_kernel->currentUsername() + "\033[35m@jojOS:\033[0m\033[33m" + cwdName + "\033[31m$\033[0m ";   //        Guest do not open the apps
     }                                                                                                           //.....................................................................
+    else if(systemState == SystemState::ROOT && activeApp.empty()) {
+        return "\033[33m" + g_kernel->currentUsername() + "\033[35m@jojOS:\033[0m\033[33m" + cwdName + "\033[31m#\033[0m ";
+    }
+    else if(systemState == SystemState::ROOT && !activeApp.empty()) {
+        return "\033[33m" + g_kernel->currentUsername() + "\033[32m" + activeApp + "\033[0m\033[33m" + cwdName + "\033[31m#\033[0m ";
+    }
     else if(systemState == SystemState::ADMIN && activeApp.empty()){                                            //
     return "\033[31m" + g_kernel->currentUsername() + "\033[35m@jojOS:\033[0m\033[33m" + cwdName + "\033[31m$\033[0m ";    //
     }                                                                                                           //        activeApp state for admins

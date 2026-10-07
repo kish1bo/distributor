@@ -7,6 +7,9 @@
 #include <iostream>
 #include <set>
 #include <vector>
+#ifdef _WIN32
+#include <windows.h>
+#endif
 
 namespace {
     std::string toLowerCopy(std::string input) {
@@ -21,6 +24,29 @@ namespace {
         const auto last = value.find_last_not_of(" \t\r\n");
         return value.substr(first, last - first + 1);
     }
+
+#ifdef _WIN32
+    std::string quoteWindowsArgument(const std::string& argument) {
+        std::string quoted = "\"";
+        size_t backslashes = 0;
+        for (char character : argument) {
+            if (character == '\\') {
+                ++backslashes;
+            } else if (character == '"') {
+                quoted.append(backslashes * 2 + 1, '\\');
+                quoted += '"';
+                backslashes = 0;
+            } else {
+                quoted.append(backslashes, '\\');
+                backslashes = 0;
+                quoted += character;
+            }
+        }
+        quoted.append(backslashes * 2, '\\');
+        quoted += '"';
+        return quoted;
+    }
+#endif
 }
 
 FileSystem::FileSystem() {
@@ -164,6 +190,98 @@ void FileSystem::registerCommands(Kernel* kernel) {
     kernel->addCommand("read", [this](const Command& cmd){ this->readFile(cmd.args.empty() ? "" : cmd.args[0]); }, SystemState::GUEST);
     kernel->addCommand("write", [this](const Command& cmd){ if (cmd.args.size() < 2) { Console::errormsg("MISSING_ACTION","WRITE: file text required"); return; } std::string text; for (size_t i=1;i<cmd.args.size();++i){ if (i>1) text += " "; text += cmd.args[i]; } this->writeFile(cmd.args[0], text, false); }, SystemState::GUEST);
     kernel->addCommand("append", [this](const Command& cmd){ if (cmd.args.size() < 2) { Console::errormsg("MISSING_ACTION","APPEND: file text required"); return; } std::string text; for (size_t i=1;i<cmd.args.size();++i){ if (i>1) text += " "; text += cmd.args[i]; } this->writeFile(cmd.args[0], text, true); }, SystemState::GUEST);
+    kernel->addCommand("git", [this](const Command& cmd) {
+        if (cmd.args.empty() || toLowerCopy(cmd.args[0]) != "clone" || cmd.args.size() < 2 || cmd.args.size() > 3) {
+            Console::errormsg("MISSING_ACTION", "Usage: git clone <repository-url> [directory]");
+            return;
+        }
+        this->cloneRepository(cmd.args[1], cmd.args.size() == 3 ? cmd.args[2] : "");
+    }, SystemState::GUEST, false, "git");
+}
+
+bool FileSystem::cloneRepository(const std::string& url, const std::string& destination) {
+    if (!isLoggedIn()) {
+        Console::errormsg("ACCES_DENIED", "GIT: login is required");
+        return false;
+    }
+
+    const bool supportedUrl = url.rfind("https://", 0) == 0 ||
+        url.rfind("http://", 0) == 0 || url.rfind("ssh://", 0) == 0 ||
+        url.rfind("git://", 0) == 0 || url.rfind("file://", 0) == 0 ||
+        (url.rfind("git@", 0) == 0 && url.find(':') != std::string::npos);
+    if (!supportedUrl || url.size() <= 7 || url[0] == '-' ||
+        url.find_first_of("\r\n") != std::string::npos) {
+        Console::errormsg("INVALID_TARGET", "GIT: provide a valid HTTPS, SSH, Git, or file repository URL");
+        return false;
+    }
+
+    std::string directoryName = destination;
+    if (directoryName.empty()) {
+        std::string repository = url;
+        const size_t suffix = repository.find_first_of("?#");
+        if (suffix != std::string::npos) repository.resize(suffix);
+        const size_t separator = repository.find_last_of("/:");
+        directoryName = separator == std::string::npos ? repository : repository.substr(separator + 1);
+        if (directoryName.size() > 4 &&
+            toLowerCopy(directoryName.substr(directoryName.size() - 4)) == ".git") {
+            directoryName.resize(directoryName.size() - 4);
+        }
+    }
+    if (directoryName.empty()) {
+        Console::errormsg("MISSING_ACTION", "GIT: could not determine destination directory");
+        return false;
+    }
+
+    syncToPermissions();
+    const fs::path target = resolvePath(directoryName);
+    if (!isInsideBoundary(target, activeBoundary())) {
+        Console::errormsg("ACCES_DENIED", "GIT: destination is outside the accessible filesystem");
+        return false;
+    }
+    if (fs::exists(target)) {
+        Console::errormsg("ALREADY_EXISTS", "GIT: destination already exists");
+        return false;
+    }
+
+#ifdef _WIN32
+    char gitPath[MAX_PATH] = {};
+    const DWORD gitPathLength = SearchPathA(nullptr, "git.exe", nullptr,
+        static_cast<DWORD>(sizeof(gitPath)), gitPath, nullptr);
+    if (gitPathLength == 0 || gitPathLength >= sizeof(gitPath)) {
+        Console::errormsg("GIT_ERROR", "GIT: could not find git.exe; install Git and add it to PATH");
+        return false;
+    }
+
+    const std::string executablePath(gitPath, gitPathLength);
+    const std::string commandLine = quoteWindowsArgument(executablePath) + " clone -- " + quoteWindowsArgument(url) +
+        " " + quoteWindowsArgument(target.string());
+    std::vector<char> mutableCommand(commandLine.begin(), commandLine.end());
+    mutableCommand.push_back('\0');
+    STARTUPINFOA startup{};
+    startup.cb = sizeof(startup);
+    PROCESS_INFORMATION process{};
+    if (!CreateProcessA(executablePath.c_str(), mutableCommand.data(), nullptr, nullptr, TRUE, 0,
+        nullptr, current.string().c_str(), &startup, &process)) {
+        Console::errormsg("GIT_ERROR", "GIT: could not start git.exe (Windows error " +
+            std::to_string(GetLastError()) + ")");
+        return false;
+    }
+
+    WaitForSingleObject(process.hProcess, INFINITE);
+    DWORD exitCode = 1;
+    const BOOL gotExitCode = GetExitCodeProcess(process.hProcess, &exitCode);
+    CloseHandle(process.hThread);
+    CloseHandle(process.hProcess);
+    if (!gotExitCode || exitCode != 0) {
+        Console::errormsg("GIT_ERROR", "GIT: clone failed; verify the URL, network access, and credentials");
+        return false;
+    }
+    Console::println("Repository cloned to " + fs::relative(target, activeBoundary()).generic_string());
+    return true;
+#else
+    Console::errormsg("GIT_ERROR", "GIT: repository cloning is currently supported on Windows builds");
+    return false;
+#endif
 }
 
 fs::path FileSystem::hiddenMetadataPath() const {
@@ -543,6 +661,26 @@ bool FileSystem::loadText(const std::string& target, std::string& content, std::
     std::ifstream in(targetPath, std::ios::binary);
     if (!in) { error = "NANO: cannot open file"; return false; }
     content.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    return true;
+}
+
+bool FileSystem::isRegularFile(const std::string& target, std::string& error) const {
+    if (!isLoggedIn()) { error = "NANO: access denied"; return false; }
+    if (target.empty()) { error = "NANO: file name required"; return false; }
+    const fs::path targetPath = resolvePath(target);
+    if (!isInsideBoundary(targetPath, activeBoundary())) {
+        error = "NANO: access denied";
+        return false;
+    }
+    if (!fs::exists(targetPath)) {
+        error = "NANO: file not found";
+        return false;
+    }
+    if (!fs::is_regular_file(targetPath)) {
+        error = "NANO: target is not a regular file";
+        return false;
+    }
+    error.clear();
     return true;
 }
 

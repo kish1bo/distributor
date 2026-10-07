@@ -2,9 +2,12 @@
 
 #include <functional>
 #include <memory>
+#include <list>
 #include <string>
 #include <unordered_map>
 #include <vector>
+
+#include "jojo/dev/graph/windowmng.h"
 
 #define VERSION "0.3.3"
 
@@ -24,6 +27,7 @@ enum class SystemState {
     LOGGED_OUT,
     GUEST,
     USER,
+    ROOT,
     ADMIN
 };
 
@@ -35,12 +39,22 @@ private:
         std::function<void(const Command&)> handler;
         SystemState minState;
         bool requireRoot;
+        std::string moduleName;
+    };
+    struct ModuleInfo {
+        std::string name;
+        std::string version;
+        std::string packagePath;
+        std::vector<std::string> commandNames;
     };
     std::unordered_map<std::string, CommandEntry> commands;
-    std::vector<User> users;
+    std::unordered_map<std::string, ModuleInfo> modules;
+    std::list<User> users;
     User* currentUser;
     SystemState systemState;
     std::unique_ptr<FileSystem> fileSystem;
+    Graph windowManager;
+    std::unordered_map<std::string, std::string> environment;
 
     // Command handlers
     void cmdLogin(const Command& cmd);
@@ -58,6 +72,13 @@ private:
     void timeof(const Command& cmd);
     void printVersionPage() const;
     void cmdProcctl(const Command& cmd);
+    void cmdWindow(const Command& cmd);
+    void cmdEnv(const Command& cmd);
+    void cmdExport(const Command& cmd);
+    void cmdUnset(const Command& cmd);
+    void cmdPasswd(const Command& cmd);
+    void cmdModules(const Command& cmd);
+    void cmdModule(const Command& cmd);
 
     // Utility functions
     std::string hashPassword(const std::string& password);
@@ -66,13 +87,16 @@ private:
     User* findUser(const std::string& username);
     std::string commandTail(const Command& cmd, size_t start = 1) const;
     std::string currentRoleName() const;
+    std::string expandEnvironment(const std::string& input) const;
+    bool authorizeCommand(const CommandEntry& entry) const;
+    bool unloadModule(const std::string& name);
 
 public:
     Kernel();
     ~Kernel();
-    void addUser(const std::string& username, const std::string& password, bool isAdmin = false);
+    bool addUser(const std::string& username, const std::string& password, bool isAdmin = false);
     void loadUsers();
-    void saveUsers();
+    bool saveUsers();
     void loadConfig();
     bool loadModulePackage(const std::string& packagePath);
     void registerNetworkMonitor();
@@ -85,7 +109,8 @@ public:
 
     // register a command with minimum state and whether root access is required
     void addCommand(const std::string& name, std::function<void(const Command&)> handler,
-                    SystemState minState = SystemState::LOGGED_OUT, bool requireRoot = false);
+                    SystemState minState = SystemState::LOGGED_OUT, bool requireRoot = false,
+                    const std::string& moduleName = "core");
 
     bool isRootUser() const;
     bool canAccessRootArea() const;

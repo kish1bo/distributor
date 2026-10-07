@@ -23,9 +23,11 @@ public:
     void readFile(const std::string& target);
     void writeFile(const std::string& target, const std::string& content, bool append);
     bool loadText(const std::string& target, std::string& content, std::string& error);
+    bool isRegularFile(const std::string& target, std::string& error) const;
     bool saveText(const std::string& target, const std::string& content, std::string& error);
     bool setHidden(const std::string& target, bool hidden, std::string& error);
     bool isHidden(const fs::path& target) const;
+    bool cloneRepository(const std::string& url, const std::string& destination);
     void syncToPermissions();
     std::string currentPathLabel() const;
 

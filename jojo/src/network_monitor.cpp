@@ -39,14 +39,14 @@ namespace {
 
 void NetworkMonitor::registerCommands(Kernel* kernel) {
     if (!kernel) return;
-    kernel->addCommand("netstatus", [this](const Command& command) { status(command); }, SystemState::GUEST);
-    kernel->addCommand("netinterfaces", [this](const Command& command) { interfaces(command); }, SystemState::GUEST);
-    kernel->addCommand("netping", [this](const Command& command) { ping(command); }, SystemState::GUEST);
-    kernel->addCommand("ping", [this](const Command& command) { ping(command); }, SystemState::GUEST);
-    kernel->addCommand("netdns", [this](const Command& command) { dns(command); }, SystemState::GUEST);
-    kernel->addCommand("netroute", [this](const Command& command) { route(command); }, SystemState::GUEST);
-    kernel->addCommand("netconnections", [this](const Command& command) { connections(command); }, SystemState::GUEST);
-    kernel->addCommand("nethelp", [this](const Command& command) { help(command); }, SystemState::GUEST);
+    kernel->addCommand("netstatus", [this](const Command& command) { status(command); }, SystemState::GUEST, false, "network-monitor");
+    kernel->addCommand("netinterfaces", [this](const Command& command) { interfaces(command); }, SystemState::GUEST, false, "network-monitor");
+    kernel->addCommand("netping", [this](const Command& command) { ping(command); }, SystemState::GUEST, false, "network-monitor");
+    kernel->addCommand("ping", [this](const Command& command) { ping(command); }, SystemState::GUEST, false, "network-monitor");
+    kernel->addCommand("netdns", [this](const Command& command) { dns(command); }, SystemState::GUEST, false, "network-monitor");
+    kernel->addCommand("netroute", [this](const Command& command) { route(command); }, SystemState::GUEST, false, "network-monitor");
+    kernel->addCommand("netconnections", [this](const Command& command) { connections(command); }, SystemState::GUEST, false, "network-monitor");
+    kernel->addCommand("nethelp", [this](const Command& command) { help(command); }, SystemState::GUEST, false, "network-monitor");
 }
 
 void NetworkMonitor::status(const Command& command) const {

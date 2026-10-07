@@ -13,11 +13,14 @@
 #include <algorithm>
 #include <cctype>
 #include <ctime>
+#include <cstdlib>
 #include <filesystem>
 #include <iomanip>
 #include <iostream>
+#include <limits>
 #include <map>
 #include <sstream>
+#include <stdexcept>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -25,7 +28,7 @@
 #include <tlhelp32.h>
 
 namespace {
-    constexpr const char* kProgramVersion = "0.3.3";
+    constexpr const char* kProgramVersion = "0.3.4";
 
     std::string formatClock(long long seconds) {
         long long h = seconds / 3600;
@@ -78,6 +81,97 @@ namespace {
     // forward declaration: toLower is defined later in this translation unit
     std::string toLower(std::string input);
 
+    namespace origin {
+        bool multiplicationOverflows(long long left, long long right) {
+            const auto minimum = std::numeric_limits<long long>::min();
+            const auto maximum = std::numeric_limits<long long>::max();
+            if (left > 0) {
+                return right > 0 ? left > maximum / right : right < minimum / left;
+            }
+            if (left < 0) {
+                return right > 0 ? left < minimum / right :
+                    (right < 0 && left < maximum / right);
+            }
+            return false;
+        }
+
+        void echo(const Command& cmd) {
+            if (cmd.args.empty() || cmd.args.size() > 2) {
+                Console::errormsg("MISSING_ACTION", "Usage: echo <text> [count]");
+                return;
+            }
+            int count = 1;
+            if (cmd.args.size() == 2) {
+                try {
+                    size_t consumed = 0;
+                    count = std::stoi(cmd.args[1], &consumed);
+                    if (consumed != cmd.args[1].size() || count < 0 || count > 10000) {
+                        throw std::out_of_range("count");
+                    }
+                } catch (const std::exception&) {
+                    Console::errormsg("INVALID_TARGET", "ECHO: count must be an integer from 0 to 10000");
+                    return;
+                }
+            }
+            for (int index = 0; index < count; ++index) Console::println(cmd.args[0]);
+        }
+
+        void calc(const Command& cmd) {
+            if (cmd.args.size() != 3) {
+                Console::errormsg("MISSING_ACTION", "Usage: calc <integer> <+|-|*|/> <integer>");
+                return;
+            }
+            try {
+                size_t leftConsumed = 0;
+                size_t rightConsumed = 0;
+                const long long left = std::stoll(cmd.args[0], &leftConsumed);
+                const long long right = std::stoll(cmd.args[2], &rightConsumed);
+                if (leftConsumed != cmd.args[0].size() || rightConsumed != cmd.args[2].size()) {
+                    Console::errormsg("INVALID_TARGET", "CALC: operands must be integers");
+                    return;
+                }
+                long long result = 0;
+                if (cmd.args[1] == "+") {
+                    if ((right > 0 && left > std::numeric_limits<long long>::max() - right) ||
+                        (right < 0 && left < std::numeric_limits<long long>::min() - right)) {
+                        Console::errormsg("INVALID_TARGET", "CALC: integer overflow");
+                        return;
+                    }
+                    result = left + right;
+                } else if (cmd.args[1] == "-") {
+                    if ((right < 0 && left > std::numeric_limits<long long>::max() + right) ||
+                        (right > 0 && left < std::numeric_limits<long long>::min() + right)) {
+                        Console::errormsg("INVALID_TARGET", "CALC: integer overflow");
+                        return;
+                    }
+                    result = left - right;
+                } else if (cmd.args[1] == "*") {
+                    if (multiplicationOverflows(left, right)) {
+                        Console::errormsg("INVALID_TARGET", "CALC: integer overflow");
+                        return;
+                    }
+                    result = left * right;
+                } else if (cmd.args[1] == "/") {
+                    if (right == 0) {
+                        Console::errormsg("INVALID_TARGET", "CALC: division by zero");
+                        return;
+                    }
+                    if (left == std::numeric_limits<long long>::min() && right == -1) {
+                        Console::errormsg("INVALID_TARGET", "CALC: integer overflow");
+                        return;
+                    }
+                    result = left / right;
+                } else {
+                    Console::errormsg("INVALID_TARGET", "CALC: unsupported operator");
+                    return;
+                }
+                Console::println("answer is " + std::to_string(result));
+            } catch (const std::exception&) {
+                Console::errormsg("INVALID_TARGET", "CALC: operands must be integers");
+            }
+        }
+    }
+
     namespace logs{
         bool loggingAccess = true; // Set to true to enable logging, false to disable
         void log(const std::string& message) {
@@ -102,7 +196,7 @@ namespace {
                 return;
             }
             if (!g_kernel) return;
-            if (g_kernel->getSystemState() != SystemState::ADMIN) {
+            if (!g_kernel->canAccessRootArea()) {
                 Console::errormsg("ACCES_DENIED", "you don't have a permissions");
                 return;
             }
@@ -127,7 +221,7 @@ namespace {
     }
 }
 
-// Global pointer to allow tools (installer) to interact with the running kernel
+// Global pointer to allow tools to interact with the running kernel
 Kernel* g_kernel = nullptr;
 
     ULONGLONG fileTimeToULL(const FILETIME& ft) {
@@ -271,6 +365,10 @@ Kernel* g_kernel = nullptr;
     }
 
 Kernel::Kernel() : currentUser(nullptr), systemState(SystemState::LOGGED_OUT) {
+    environment["SHELL"] = "jojo";
+    environment["TERM"] = "jojo-console";
+    environment["VERSION"] = kProgramVersion;
+    if (const char* path = std::getenv("PATH")) environment["PATH"] = path;
     // attempt to load persisted users; fall back to defaults
     loadUsers();
     if (users.empty()) {
@@ -279,6 +377,9 @@ Kernel::Kernel() : currentUser(nullptr), systemState(SystemState::LOGGED_OUT) {
             {"natalia", hashPassword("4321"), false, false},
             {"guest", hashPassword("guest"), false, false}
         };
+        if (!saveUsers()) {
+            Console::errormsg("IO_ERROR", "Could not initialize the user database");
+        }
     }
 
     fileSystem = std::make_unique<FileSystem>(this);
@@ -327,14 +428,20 @@ bool Kernel::loadModulePackage(const std::string& packagePath) {
     if (!input) return false;
 
     std::string moduleName;
+    std::string moduleVersion = "1.0";
     std::vector<std::pair<std::string, std::string>> moduleCommands;
     std::string line;
     while (std::getline(input, line)) {
         const auto first = line.find_first_not_of(" \t\r\n");
         if (first == std::string::npos || line[first] == '#') continue;
-        line = line.substr(first);
+        const auto last = line.find_last_not_of(" \t\r\n");
+        line = line.substr(first, last - first + 1);
         if (line.rfind("module ", 0) == 0) {
             moduleName = line.substr(7);
+            continue;
+        }
+        if (line.rfind("version ", 0) == 0) {
+            moduleVersion = line.substr(8);
             continue;
         }
         if (line.rfind("command ", 0) == 0) {
@@ -350,17 +457,36 @@ bool Kernel::loadModulePackage(const std::string& packagePath) {
         }
     }
 
-    if (moduleName.empty() || moduleCommands.empty()) return false;
-    if (moduleName == "network-monitor") registerNetworkMonitor();
+    moduleName = toLower(moduleName);
+    if (moduleName.empty() || moduleCommands.empty() || modules.count(moduleName) != 0) return false;
+
+    std::unordered_map<std::string, bool> seenCommands;
     for (const auto& command : moduleCommands) {
-        if (command.first.empty() || commands.find(command.first) != commands.end()) continue;
-        const std::string message = command.second;
-        addCommand(command.first, [moduleName, message](const Command&) {
-            Console::println("\033[1;32m[" + moduleName + "]\033[0m " + message);
-        }, SystemState::GUEST);
+        const std::string commandName = toLower(command.first);
+        if (commandName.empty() || !seenCommands.emplace(commandName, true).second) return false;
+        const auto existing = commands.find(commandName);
+        if (existing != commands.end() &&
+            !(moduleName == "network-monitor" && existing->second.moduleName == moduleName)) {
+            logs::log("Module '" + moduleName + "' rejected because command '" + commandName + "' is already registered.");
+            return false;
+        }
     }
+
+    if (moduleName == "network-monitor") registerNetworkMonitor();
+    ModuleInfo info{moduleName, moduleVersion, packagePath, {}};
+    for (const auto& command : moduleCommands) {
+        const std::string commandName = toLower(command.first);
+        const std::string message = command.second;
+        if (commands.find(commandName) == commands.end()) {
+            addCommand(commandName, [moduleName, message](const Command&) {
+                Console::println("\033[1;32m[" + moduleName + "]\033[0m " + message);
+            }, SystemState::GUEST, false, moduleName);
+        }
+        info.commandNames.push_back(commandName);
+    }
+    modules.emplace(moduleName, std::move(info));
     logs::log("Module '" + moduleName + "' loaded from " + packagePath + ".");
-    Console::println("\033[1;32mModule loaded: " + moduleName + "\033[0m");
+    Console::println("\033[1;32mModule loaded: " + moduleName + " @ " + moduleVersion + "\033[0m");
     return true;
 }
 
@@ -370,11 +496,15 @@ void Kernel::registerNetworkMonitor() {
 
 void Kernel::initCommands() {
     commands.clear();
+    modules.clear();
     // core commands
     addCommand("login", [this](const Command& cmd) { cmdLogin(cmd); }, SystemState::LOGGED_OUT);
     addCommand("logout", [this](const Command& cmd) { cmdLogout(cmd); }, SystemState::GUEST);
     addCommand("help", [this](const Command& cmd) { cmdHelp(cmd); }, SystemState::LOGGED_OUT);
+    addCommand("echo", origin::echo, SystemState::LOGGED_OUT);
+    addCommand("calc", origin::calc, SystemState::LOGGED_OUT);
     addCommand("whoiam", [this](const Command& cmd) { cmdWhoiam(cmd); }, SystemState::GUEST);
+    addCommand("passwd", [this](const Command& cmd) { cmdPasswd(cmd); }, SystemState::GUEST);
     addCommand("read", [this](const Command& cmd) { cmdRead(cmd); }, SystemState::GUEST);
     addCommand("cat", [this](const Command& cmd) { cmdRead(cmd); }, SystemState::GUEST);
     addCommand("write", [this](const Command& cmd) { cmdWrite(cmd); }, SystemState::GUEST);
@@ -386,8 +516,14 @@ void Kernel::initCommands() {
     addCommand("time", [this](const Command& cmd) { timeof(cmd); }, SystemState::GUEST);
     addCommand("jojo", [this](const Command& cmd) { cmdJojo(cmd); }, SystemState::LOGGED_OUT);
     addCommand("procctl", [this](const Command& cmd) { cmdProcctl(cmd); }, SystemState::GUEST, true);
-    addCommand("logaccess", [this](const Command& cmd) {logs::logaccess(cmd);}, SystemState::ADMIN, true);
+    addCommand("logaccess", [this](const Command& cmd) {logs::logaccess(cmd);}, SystemState::GUEST, true);
     addCommand("user", [this](const Command& cmd) { cmdUser(cmd); }, SystemState::GUEST);
+    addCommand("window", [this](const Command& cmd) { cmdWindow(cmd); }, SystemState::GUEST);
+    addCommand("env", [this](const Command& cmd) { cmdEnv(cmd); }, SystemState::GUEST);
+    addCommand("export", [this](const Command& cmd) { cmdExport(cmd); }, SystemState::GUEST);
+    addCommand("unset", [this](const Command& cmd) { cmdUnset(cmd); }, SystemState::GUEST);
+    addCommand("modules", [this](const Command& cmd) { cmdModules(cmd); }, SystemState::GUEST);
+    addCommand("module", [this](const Command& cmd) { cmdModule(cmd); }, SystemState::GUEST);
 
     // let modules register their own commands
     if (fileSystem) fileSystem->registerCommands(this);
@@ -460,6 +596,30 @@ Command Kernel::parseCommand(const std::string& input) {
     return cmd;
 }
 
+std::string Kernel::expandEnvironment(const std::string& input) const {
+    std::string expanded;
+    for (size_t index = 0; index < input.size();) {
+        if (input[index] != '$') {
+            expanded += input[index++];
+            continue;
+        }
+        size_t start = index + 1;
+        size_t end = start;
+        bool braced = start < input.size() && input[start] == '{';
+        if (braced) {
+            start++;
+            end = input.find('}', start);
+            if (end == std::string::npos) { expanded += input[index++]; continue; }
+        } else {
+            while (end < input.size() && (std::isalnum(static_cast<unsigned char>(input[end])) || input[end] == '_')) ++end;
+        }
+        const auto found = environment.find(input.substr(start, end - start));
+        if (found != environment.end()) expanded += found->second;
+        index = braced ? end + 1 : end;
+    }
+    return expanded;
+}
+
 bool Kernel::userExists(const std::string& login) const { //check if user with given name exists
     return std::any_of(users.begin(), users.end(),
         [&](const User& u) { return u.username == login; });
@@ -479,25 +639,26 @@ void Kernel::run() { //main loop
 }
 
 bool Kernel::executeLine(const std::string& input) {
+    const std::string expandedInput = expandEnvironment(input);
     std::vector<std::pair<std::string, std::string>> parts;
     size_t start = 0;
     bool inQuotes = false;
     char quote = 0;
-    for (size_t index = 0; index < input.size(); ++index) {
-        const char character = input[index];
-        if ((character == '"' || character == '\'') && (index == 0 || input[index - 1] != '\\')) {
+    for (size_t index = 0; index < expandedInput.size(); ++index) {
+        const char character = expandedInput[index];
+        if ((character == '"' || character == '\'') && (index == 0 || expandedInput[index - 1] != '\\')) {
             if (inQuotes && character == quote) inQuotes = false;
             else if (!inQuotes) { inQuotes = true; quote = character; }
         }
-        if (inQuotes || index + 1 >= input.size()) continue;
-        if ((input[index] == '&' && input[index + 1] == '&') ||
-            (input[index] == '|' && input[index + 1] == '|')) {
-            parts.emplace_back(input.substr(start, index - start), input.substr(index, 2));
+        if (inQuotes || index + 1 >= expandedInput.size()) continue;
+        if ((expandedInput[index] == '&' && expandedInput[index + 1] == '&') ||
+            (expandedInput[index] == '|' && expandedInput[index + 1] == '|')) {
+            parts.emplace_back(expandedInput.substr(start, index - start), expandedInput.substr(index, 2));
             start = index + 2;
             ++index;
         }
     }
-    parts.emplace_back(input.substr(start), "");
+    parts.emplace_back(expandedInput.substr(start), "");
 
     bool result = false;
     bool shouldRun = true;
@@ -510,14 +671,35 @@ bool Kernel::executeLine(const std::string& input) {
             } else if (found == commands.end()) {
                 Console::errormsg("UNKNOWN_COMMAND", "Type 'help' for available commands.");
                 result = false;
-            } else if (found->second.requireRoot && !canAccessRootArea()) {
-                Console::errormsg("ACCES_DENIED", "Please login with a user with root/admin rights.");
-                result = false;
-            } else if (static_cast<int>(systemState) < static_cast<int>(found->second.minState)) {
-                Console::errormsg("MISSING_ACTION", "Please login first.");
+            } else if (!authorizeCommand(found->second)) {
                 result = false;
             } else {
+                bool inWindow = false;
+                std::string outputPath;
+                std::vector<std::string> cleanArgs;
+                for (size_t index = 0; index < command.args.size(); ++index) {
+                    if (command.args[index] == "--in_window") inWindow = true;
+                    else if (command.args[index] == "-to" && index + 1 < command.args.size()) outputPath = command.args[++index];
+                    else cleanArgs.push_back(command.args[index]);
+                }
+                command.args = std::move(cleanArgs);
+                std::unique_ptr<std::ostringstream> captured;
+                std::streambuf* oldBuffer = nullptr;
+                if (inWindow) {
+                    const auto id = windowManager.createWindow(command.name);
+                    Console::println("[window " + std::to_string(id) + "] " + command.name);
+                }
+                if (!outputPath.empty()) {
+                    captured = std::make_unique<std::ostringstream>();
+                    oldBuffer = std::cout.rdbuf(captured->rdbuf());
+                }
                 handleCommand(command);
+                if (oldBuffer) {
+                    std::cout.rdbuf(oldBuffer);
+                    std::ofstream output(outputPath, std::ios::trunc);
+                    if (output) output << captured->str();
+                    else Console::errormsg("IO_ERROR", "cannot write output file");
+                }
                 result = true;
             }
         }
@@ -539,6 +721,8 @@ bool Kernel::login(const std::string& username, const std::string& password) { /
             } else if (toLower(user.username) == "guest") {
                 systemState = SystemState::GUEST;
                 logs::log("User '" + currentUsername() + "' logged in as guest.");
+            } else if (user.hasRoot) {
+                systemState = SystemState::ROOT;
             } else {
                 systemState = SystemState::USER;
             }
@@ -569,7 +753,7 @@ bool Kernel::login(const std::string& username, const std::string& password) { /
     }
 
     Console::errormsg("NO_MEMBER_FOUND", "Invalid username or password.");
-    logs::log("Someone tries to log in with " + username + password);
+    logs::log("A failed login attempt for user '" + username + "'.");
     return false;
 }
 
@@ -583,25 +767,29 @@ void Kernel::handleCommand(const Command& cmd) { //handle incoming commands
         return;
     }
 
-    const CommandEntry& entry = it->second;
-    // check root requirement
-    if (entry.requireRoot && !canAccessRootArea()) {
-        Console::errormsg("ACCES_DENIED", "Please login with a user with root/admin rights.");
-        return;
-    }
-    // check minimum state
-    if (static_cast<int>(systemState) < static_cast<int>(entry.minState)) {
-        Console::errormsg("MISSING_ACTION", "Please login first.");
-        return;
-    }
-
-    entry.handler(cmd);
+    if (!authorizeCommand(it->second)) return;
+    it->second.handler(cmd);
 }
 
 void Kernel::addCommand(const std::string& name, std::function<void(const Command&)> handler,
-                       SystemState minState, bool requireRoot) {
-    CommandEntry e{handler, minState, requireRoot};
-    commands[name] = std::move(e);
+                       SystemState minState, bool requireRoot, const std::string& moduleName) {
+    CommandEntry entry{std::move(handler), minState, requireRoot, moduleName};
+    const auto inserted = commands.emplace(toLower(name), std::move(entry));
+    if (!inserted.second) {
+        logs::log("Command registration rejected because '" + toLower(name) + "' is already registered.");
+    }
+}
+
+bool Kernel::authorizeCommand(const CommandEntry& entry) const {
+    if (entry.requireRoot && !canAccessRootArea()) {
+        Console::errormsg("ACCES_DENIED", "Please login with a user with root/admin rights.");
+        return false;
+    }
+    if (static_cast<int>(systemState) < static_cast<int>(entry.minState)) {
+        Console::errormsg("MISSING_ACTION", "Please login first.");
+        return false;
+    }
+    return true;
 }
 
 void Kernel::cmdLogin(const Command& cmd) { //handle login command
@@ -615,8 +803,9 @@ void Kernel::cmdLogin(const Command& cmd) { //handle login command
         return;
     }
 
-    login(cmd.args[0], cmd.args[1]);
-    logs::log("User '" + currentUsername() + "' logged in.");
+    if (login(cmd.args[0], cmd.args[1])) {
+        logs::log("User '" + currentUsername() + "' logged in.");
+    }
 }
 
 void Kernel::cmdLogout(const Command& cmd) { //handle logout command
@@ -626,6 +815,7 @@ void Kernel::cmdLogout(const Command& cmd) { //handle logout command
         return;
     }
 
+    const std::string loggedOutUser = currentUsername();
     currentUser = nullptr;
     systemState = SystemState::LOGGED_OUT;
     uptime.onLogout();
@@ -633,7 +823,7 @@ void Kernel::cmdLogout(const Command& cmd) { //handle logout command
         fileSystem->syncToPermissions();
     }
 
-    logs::log("User '" + currentUsername() + "' logged out.");
+    logs::log("User '" + loggedOutUser + "' logged out.");
     Console::clear();
     Console::titlebar("");
     Console::println("Logged out successfully.");
@@ -645,8 +835,13 @@ void Kernel::cmdHelp(const Command& cmd) {
     Console::println("  logout - Logout from the system");
     Console::println("  help [-e] - Show this help message");
     Console::println("  whoiam - Show who is logged in");
+    Console::println("  passwd <current-password> <new-password> - Change your password");
+    Console::println("  echo <text> [count] - Print text up to 10000 times");
+    Console::println("  calc <integer> <+|-|*|/> <integer> - Calculate using integers");
     Console::println("  root grant|revoke <username> - Manage root rights (admin only)");
     Console::println("  root list - Show users with root rights");
+    Console::println("  modules [info <name>] - List loaded package modules");
+    Console::println("  module load|unload <file-or-name> - Manage modules (root/admin)");
     Console::println("  user add <username> <password> [--admin] - Create a new user (admin/root only)");
     Console::println("  user del <username> - Delete a user (admin/root only)");
     Console::println("  user list - List users (admin/root only)");
@@ -670,7 +865,14 @@ void Kernel::cmdHelp(const Command& cmd) {
     Console::println("  instalator - Open installer tool");
     Console::println("  install <package> - Install package from repository index");
     Console::println("  systemctl <command> [args] - Manage services");
+    Console::println("  git clone <url> [directory] - Clone a Git repository into the current directory");
     Console::println("  exit - Exit the terminal");
+    Console::println("  window create|list|focus|close - Manage kernel windows");
+    Console::println("  env [NAME] - Show environment variables");
+    Console::println("  export NAME=value - Set an environment variable");
+    Console::println("  unset NAME - Remove an environment variable");
+    Console::println("  <command> --in_window - Run a command in a separate window context");
+    Console::println("  <command> -to <file> - Write command output to a file");
 
     if (!cmd.args.empty() && cmd.args[0] == "-e") {
         Console::println("MISSING_ACTION - Missing required action");
@@ -681,6 +883,161 @@ void Kernel::cmdHelp(const Command& cmd) {
         Console::println("INVALID_TARGET - The specified target cannot be used for action");
         Console::println("ALREADY_EXISTS - The specified item already exists");
     }
+}
+
+void Kernel::cmdWindow(const Command& cmd) {
+    if (cmd.args.empty() || cmd.args[0] == "list") {
+        for (const auto& window : windowManager.windows()) {
+            Console::println(std::to_string(window.id) + " " + window.title +
+                (window.focused ? " [focused]" : ""));
+        }
+        return;
+    }
+    const std::string action = toLower(cmd.args[0]);
+    if (action == "create") {
+        const std::string title = cmd.args.size() > 1 ? cmd.args[1] : "jojo-window";
+        Console::println("window " + std::to_string(windowManager.createWindow(title)) + " created");
+    } else if ((action == "close" || action == "focus") && cmd.args.size() > 1) {
+        try {
+            const auto id = static_cast<std::uint32_t>(std::stoul(cmd.args[1]));
+            const bool success = action == "close" ? windowManager.closeWindow(id) : windowManager.focusWindow(id);
+            if (!success) Console::errormsg("INVALID_TARGET", "window not found");
+        } catch (const std::exception&) {
+            Console::errormsg("INVALID_TARGET", "window id must be numeric");
+        }
+    } else {
+        Console::errormsg("MISSING_ACTION", "Usage: window create|list|focus <id>|close <id>");
+    }
+}
+
+void Kernel::cmdModules(const Command& cmd) {
+    if (cmd.args.size() == 2 && toLower(cmd.args[0]) == "info") {
+        const auto module = modules.find(toLower(cmd.args[1]));
+        if (module == modules.end()) {
+            Console::errormsg("NO_MODULE", "Module not found");
+            return;
+        }
+        Console::println(module->second.name + " @ " + module->second.version);
+        Console::println("Package: " + module->second.packagePath);
+        Console::println("Commands:");
+        for (const auto& command : module->second.commandNames) Console::println("  " + command);
+        return;
+    }
+    if (!cmd.args.empty()) {
+        Console::errormsg("MISSING_ACTION", "Usage: modules [info <name>]");
+        return;
+    }
+    if (modules.empty()) {
+        Console::println("No package modules loaded.");
+        return;
+    }
+    std::vector<std::string> names;
+    names.reserve(modules.size());
+    for (const auto& module : modules) names.push_back(module.first);
+    std::sort(names.begin(), names.end());
+    Console::println("Loaded modules:");
+    for (const auto& name : names) {
+        const auto& module = modules.at(name);
+        Console::println("  " + module.name + " @ " + module.version +
+            " (" + std::to_string(module.commandNames.size()) + " commands)");
+    }
+}
+
+void Kernel::cmdModule(const Command& cmd) {
+    if (cmd.args.size() != 2) {
+        Console::errormsg("MISSING_ACTION", "Usage: module load <file.pkg> | module unload <name>");
+        return;
+    }
+    if (!canAccessRootArea()) {
+        Console::errormsg("ACCES_DENIED", "Loading or unloading modules requires root/admin rights");
+        return;
+    }
+    const std::string action = toLower(cmd.args[0]);
+    if (action == "load") {
+        if (!loadModulePackage(cmd.args[1])) {
+            Console::errormsg("INVALID_PACKAGE", "Module could not be loaded; check its manifest and command names");
+        }
+        return;
+    }
+    if (action == "unload") {
+        if (!unloadModule(cmd.args[1])) {
+            Console::errormsg("NO_MODULE", "Module is not loaded");
+        } else {
+            Console::println("Module unloaded: " + toLower(cmd.args[1]));
+        }
+        return;
+    }
+    Console::errormsg("MISSING_ACTION", "Usage: module load <file.pkg> | module unload <name>");
+}
+
+bool Kernel::unloadModule(const std::string& name) {
+    const std::string key = toLower(name);
+    auto module = modules.find(key);
+    if (module == modules.end()) return false;
+    for (auto command = commands.begin(); command != commands.end();) {
+        if (command->second.moduleName == key) command = commands.erase(command);
+        else ++command;
+    }
+    logs::log("Module '" + key + "' unloaded.");
+    modules.erase(module);
+    return true;
+}
+
+void Kernel::cmdEnv(const Command& cmd) {
+    if (!cmd.args.empty()) {
+        const auto found = environment.find(cmd.args[0]);
+        if (found != environment.end()) Console::println(found->first + "=" + found->second);
+        return;
+    }
+    for (const auto& variable : environment) Console::println(variable.first + "=" + variable.second);
+}
+
+void Kernel::cmdPasswd(const Command& cmd) {
+    if (!currentUser || systemState == SystemState::LOGGED_OUT) {
+        Console::errormsg("ACCES_DENIED", "PASSWD: login is required");
+        return;
+    }
+    if (cmd.args.size() != 2) {
+        Console::errormsg("MISSING_ACTION", "Usage: passwd <current-password> <new-password>");
+        return;
+    }
+    if (currentUser->passwordHash != hashPassword(cmd.args[0])) {
+        Console::errormsg("ACCES_DENIED", "PASSWD: current password is incorrect");
+        return;
+    }
+    if (cmd.args[1].size() < 8 || cmd.args[1].find_first_of("\r\n") != std::string::npos) {
+        Console::errormsg("INVALID_TARGET", "PASSWD: new password must contain at least 8 characters");
+        return;
+    }
+
+    const std::string oldPasswordHash = currentUser->passwordHash;
+    currentUser->passwordHash = hashPassword(cmd.args[1]);
+    if (!saveUsers()) {
+        currentUser->passwordHash = oldPasswordHash;
+        Console::errormsg("IO_ERROR", "PASSWD: could not save the new password");
+        return;
+    }
+    Console::println("Password updated.");
+    logs::log("User '" + currentUsername() + "' changed their password.");
+}
+
+void Kernel::cmdExport(const Command& cmd) {
+    if (cmd.args.empty()) { cmdEnv(cmd); return; }
+    const std::string assignment = cmd.args[0];
+    const auto separator = assignment.find('=');
+    if (separator == std::string::npos || separator == 0) {
+        Console::errormsg("MISSING_ACTION", "Usage: export NAME=value");
+        return;
+    }
+    environment[assignment.substr(0, separator)] = assignment.substr(separator + 1);
+}
+
+void Kernel::cmdUnset(const Command& cmd) {
+    if (cmd.args.empty()) {
+        Console::errormsg("MISSING_ACTION", "Usage: unset NAME");
+        return;
+    }
+    environment.erase(cmd.args[0]);
 }
 
 void Kernel::cmdWhoiam(const Command& cmd) { //show current user and role
@@ -758,6 +1115,11 @@ void Kernel::cmdRoot(const Command& cmd) { //grant or revoke root rights to user
             return;
         }
         target->hasRoot = true;
+        if (!saveUsers()) {
+            target->hasRoot = false;
+            Console::errormsg("IO_ERROR", "ROOT: could not persist root access");
+            return;
+        }
         Console::println("ROOT: access granted to " + target->username);
         logs::log("Admin " + currentUsername() + " granted root to " + target->username);
         return;
@@ -769,6 +1131,11 @@ void Kernel::cmdRoot(const Command& cmd) { //grant or revoke root rights to user
             return;
         }
         target->hasRoot = false;
+        if (!saveUsers()) {
+            target->hasRoot = true;
+            Console::errormsg("IO_ERROR", "ROOT: could not persist root access");
+            return;
+        }
         Console::println("ROOT: access revoked from " + target->username);
         logs::log("Admin " + currentUsername() + " revoked root from " + target->username);
         return;
@@ -814,7 +1181,14 @@ void Kernel::cmdUser(const Command& cmd) {
         if (cmd.args.size() > 3 && (cmd.args[3] == "--admin" || toLower(cmd.args[3]) == "admin")) {
             isAdmin = true;
         }
-        addUser(username, password, isAdmin);
+        if (isAdmin && systemState != SystemState::ADMIN) {
+            Console::errormsg("ACCES_DENIED", "Only an admin can create another admin account");
+            return;
+        }
+        if (!addUser(username, password, isAdmin)) {
+            Console::errormsg("INVALID_TARGET", "User could not be created; check the name and whether it already exists");
+            return;
+        }
         Console::println("User added: " + username);
         return;
     }
@@ -838,8 +1212,17 @@ void Kernel::cmdUser(const Command& cmd) {
             Console::errormsg("NO_MEMBER_FOUND", "User not found");
             return;
         }
+        if (currentUser == &*it) {
+            Console::errormsg("INVALID_TARGET", "You cannot delete the currently logged-in account");
+            return;
+        }
+        User removed = *it;
         users.erase(it);
-        saveUsers();
+        if (!saveUsers()) {
+            users.push_back(std::move(removed));
+            Console::errormsg("IO_ERROR", "User data could not be saved");
+            return;
+        }
         Console::println("User deleted: " + username);
         return;
     }
@@ -917,6 +1300,10 @@ void Kernel::cmdNano(const Command& cmd) {
     if (runAsScript) {
         std::string source;
         std::string error;
+        if (!fileSystem->isRegularFile(path, error)) {
+            Console::errormsg("SCRIPT", error);
+            return;
+        }
         if (!fileSystem->loadText(path, source, error)) {
             Console::errormsg("SCRIPT", error);
             return;
@@ -1106,7 +1493,7 @@ void Kernel::printVersionPage() const { //print version information
 
     Console::clear();
     Console::println("\033[1;36m+======================================================+\033[0m");
-    Console::println("\033[1;36m|                 J O J O   O S                       |\033[0m");
+    Console::println("\033[1;36m|                 J O J O   O S                        |\033[0m");
     Console::println("\033[1;36m|                                                      |\033[0m");
     Console::println("\033[1;33m|                 JJJJJJJJJJJ                          |\033[0m");
     Console::println("\033[1;33m|                       J                              |\033[0m");
@@ -1164,13 +1551,17 @@ std::string Kernel::commandTail(const Command& cmd, size_t start) const { //get 
 }
 
 bool Kernel::isRootUser() const { //check if current user has root rights (but is not admin, since admin has separate full access)
-    return currentUser != nullptr && currentUser->hasRoot && !currentUser->isAdmin;
+    return systemState != SystemState::LOGGED_OUT &&
+        currentUser != nullptr && currentUser->hasRoot && !currentUser->isAdmin;
 }
 
-void Kernel::addUser(const std::string& username, const std::string& password, bool isAdmin) {
-    if (userExists(username)) {
-        return;
-    }
+bool Kernel::addUser(const std::string& username, const std::string& password, bool isAdmin) {
+    if (username.empty() || password.empty() ||
+        username.find_first_of(":\r\n") != std::string::npos ||
+        userExists(username) ||
+        std::any_of(users.begin(), users.end(), [&](const User& user) {
+            return toLower(user.username) == toLower(username);
+        })) return false;
 
     User u;
     u.username = username;
@@ -1178,8 +1569,12 @@ void Kernel::addUser(const std::string& username, const std::string& password, b
     u.isAdmin = isAdmin;
     u.hasRoot = false;
     users.push_back(u);
-    saveUsers();
+    if (!saveUsers()) {
+        users.pop_back();
+        return false;
+    }
     logs::log("New user added: " + username + (isAdmin ? " (admin)" : ""));
+    return true;
 }
 
 std::string Kernel::currentPathLabel() const {
@@ -1291,20 +1686,44 @@ void Kernel::loadUsers() {
     }
 }
 
-void Kernel::saveUsers() {
+bool Kernel::saveUsers() {
+    std::filesystem::path temporaryPath;
     try {
         std::filesystem::path dir = std::filesystem::current_path() / "var";
         std::filesystem::create_directories(dir);
         std::filesystem::path p = dir / "users.txt";
-        std::ofstream out(p, std::ios::trunc);
-        if (!out) return;
+        temporaryPath = p;
+        temporaryPath += ".tmp";
+        std::ofstream out(temporaryPath, std::ios::trunc);
+        if (!out) return false;
         for (const auto& u : users) {
             out << u.username << ":" << u.passwordHash << ":" << (u.isAdmin ? "1" : "0") << ":" << (u.hasRoot ? "1" : "0") << "\n";
         }
+        out.flush();
+        if (!out) {
+            out.close();
+            std::filesystem::remove(temporaryPath);
+            return false;
+        }
+        out.close();
+#ifdef _WIN32
+        if (!MoveFileExW(temporaryPath.c_str(), p.c_str(),
+            MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+            std::filesystem::remove(temporaryPath);
+            return false;
+        }
+#else
+        std::filesystem::rename(temporaryPath, p);
+#endif
     } catch (...) {
-        // ignore
+        if (!temporaryPath.empty()) {
+            std::error_code ignored;
+            std::filesystem::remove(temporaryPath, ignored);
+        }
+        return false;
     }
     logs::log("New user data saved.");
+    return true;
 }
 
 void Kernel::cmdProcctl(const Command& cmd) {
@@ -1368,7 +1787,7 @@ void Kernel::cmdProcctl(const Command& cmd) {
 }
 
 bool Kernel::canAccessRootArea() const { //check if user can access root area, which is either admin or has root rights
-    return systemState == SystemState::ADMIN || isRootUser();
+    return systemState == SystemState::ADMIN || systemState == SystemState::ROOT;
 }
 
 std::string Kernel::currentUsername() const { //get current username or empty string if not logged in
@@ -1377,7 +1796,7 @@ std::string Kernel::currentUsername() const { //get current username or empty st
 
 std::string Kernel::currentRoleName() const { //get current role name
     if (systemState == SystemState::ADMIN) return "admin";
-    if (isRootUser()) return "root";
+    if (systemState == SystemState::ROOT) return "root";
     if (systemState == SystemState::GUEST) return "guest";
     if (systemState == SystemState::USER) return "user";
     return "logged_out";

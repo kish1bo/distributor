@@ -1,5 +1,7 @@
 /.vs
 /.vscode
 /virtualFS
-/jojo/log
-/jojo/var
+/jojo/jojo/log
+/jojo/jojo/var
+/jojo/jojo/var/*
+/.exe
