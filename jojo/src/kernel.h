@@ -1,15 +1,13 @@
 #pragma once
 
+inline constexpr const char* kProgramVersion = "0.3.4";
+
 #include <functional>
 #include <memory>
 #include <list>
 #include <string>
 #include <unordered_map>
 #include <vector>
-
-#include "jojo/dev/graph/windowmng.h"
-
-#define VERSION "0.3.3"
 
 struct User {
     std::string username;
@@ -53,8 +51,8 @@ private:
     User* currentUser;
     SystemState systemState;
     std::unique_ptr<FileSystem> fileSystem;
-    Graph windowManager;
     std::unordered_map<std::string, std::string> environment;
+    unsigned int moduleExecutionDepth;
 
     // Command handlers
     void cmdLogin(const Command& cmd);
@@ -72,7 +70,6 @@ private:
     void timeof(const Command& cmd);
     void printVersionPage() const;
     void cmdProcctl(const Command& cmd);
-    void cmdWindow(const Command& cmd);
     void cmdEnv(const Command& cmd);
     void cmdExport(const Command& cmd);
     void cmdUnset(const Command& cmd);
@@ -99,6 +96,7 @@ public:
     bool saveUsers();
     void loadConfig();
     bool loadModulePackage(const std::string& packagePath);
+    bool unloadModulePackage(const std::string& name);
     void registerNetworkMonitor();
     bool userExists(const std::string& login) const;
     void boot();

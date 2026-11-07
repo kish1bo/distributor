@@ -1,0 +1,16 @@
+[
+  {
+    "name": "hello",
+    "version": "1.0.0",
+    "url": "hello.pkg",
+    "description": "Greeting commands implemented as a runtime module.",
+    "entry": "hello"
+  },
+  {
+    "name": "file-tools",
+    "version": "1.0.0",
+    "url": "file-tools.pkg",
+    "description": "Example filesystem commands implemented as a runtime module.",
+    "entry": "file-tools"
+  }
+]

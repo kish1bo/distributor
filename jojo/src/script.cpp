@@ -80,6 +80,7 @@ ScriptEngine::ScriptEngine(ExecuteCommand executeCommand)
     : executeCommand(std::move(executeCommand)) {}
 
 bool ScriptEngine::run(const std::string& source, std::string& error) const {
+    budget = {};
     std::istringstream input(source);
     std::string line;
     size_t lineNumber = 0;
@@ -96,12 +97,16 @@ bool ScriptEngine::run(const std::string& source, std::string& error) const {
 }
 
 bool ScriptEngine::executeLine(const std::string& line, std::string& error) const {
+    if (++budget.steps > 100000) { error = "script step limit exceeded"; return false; }
+
     if (line.rfind("sleep ", 0) == 0) {
         unsigned long milliseconds = 0;
         if (!parseInteger(trim(line.substr(6)), milliseconds) || milliseconds > 300000) {
             error = "sleep requires milliseconds between 0 and 300000";
             return false;
         }
+        if (budget.sleptMs + milliseconds > 300000) { error = "total sleep limit (5 min) exceeded"; return false; }
+        budget.sleptMs += milliseconds;
         std::this_thread::sleep_for(std::chrono::milliseconds(milliseconds));
         return true;
     }

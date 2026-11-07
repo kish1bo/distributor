@@ -1,6 +1,7 @@
 #include "filesystem.h"
 #include "console.h"
 #include "kernel.h"
+#include "jojo_paths.h"
 #include <algorithm>
 #include <cctype>
 #include <fstream>
@@ -63,14 +64,7 @@ FileSystem::FileSystem(Kernel* kernel) : FileSystem() {
 }
 
 fs::path FileSystem::detectRoot() const {
-    fs::path cwd = fs::current_path();
-    if (fs::exists(cwd / "src") && fs::exists(cwd / "build.bat")) {
-        return fs::weakly_canonical(cwd);
-    }
-    if (fs::exists(cwd / "jojo" / "src") && fs::exists(cwd / "jojo" / "build.bat")) {
-        return fs::weakly_canonical(cwd / "jojo");
-    }
-    return fs::weakly_canonical(cwd);
+    return fs::weakly_canonical(JojoPaths::applicationDirectory());
 }
 
 bool FileSystem::canAccessRootArea() const {
@@ -187,9 +181,6 @@ void FileSystem::registerCommands(Kernel* kernel) {
     kernel->addCommand("cd", [this](const Command& cmd){ this->cd(cmd.args.empty() ? "/" : cmd.args[0]); }, SystemState::GUEST);
     kernel->addCommand("rm", [this](const Command& cmd){ this->rm(cmd.args.empty() ? "" : cmd.args[0]); }, SystemState::GUEST);
     kernel->addCommand("rmdir", [this](const Command& cmd){ this->rmdir(cmd.args.empty() ? "" : cmd.args[0]); }, SystemState::GUEST);
-    kernel->addCommand("read", [this](const Command& cmd){ this->readFile(cmd.args.empty() ? "" : cmd.args[0]); }, SystemState::GUEST);
-    kernel->addCommand("write", [this](const Command& cmd){ if (cmd.args.size() < 2) { Console::errormsg("MISSING_ACTION","WRITE: file text required"); return; } std::string text; for (size_t i=1;i<cmd.args.size();++i){ if (i>1) text += " "; text += cmd.args[i]; } this->writeFile(cmd.args[0], text, false); }, SystemState::GUEST);
-    kernel->addCommand("append", [this](const Command& cmd){ if (cmd.args.size() < 2) { Console::errormsg("MISSING_ACTION","APPEND: file text required"); return; } std::string text; for (size_t i=1;i<cmd.args.size();++i){ if (i>1) text += " "; text += cmd.args[i]; } this->writeFile(cmd.args[0], text, true); }, SystemState::GUEST);
     kernel->addCommand("git", [this](const Command& cmd) {
         if (cmd.args.empty() || toLowerCopy(cmd.args[0]) != "clone" || cmd.args.size() < 2 || cmd.args.size() > 3) {
             Console::errormsg("MISSING_ACTION", "Usage: git clone <repository-url> [directory]");

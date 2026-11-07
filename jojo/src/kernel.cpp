@@ -8,6 +8,7 @@
 #include "nano.h"
 #include "script.h"
 #include "network_monitor.h"
+#include "jojo_paths.h"
 #include <fstream>
 #include <functional>
 #include <algorithm>
@@ -28,7 +29,15 @@
 #include <tlhelp32.h>
 
 namespace {
-    constexpr const char* kProgramVersion = "0.3.4";
+    class CoutRedirect {
+    public:
+        CoutRedirect() : old(std::cout.rdbuf(buffer.rdbuf())) {}
+        ~CoutRedirect() { std::cout.rdbuf(old); }
+        std::string str() const { return buffer.str(); }
+    private:
+        std::ostringstream buffer;
+        std::streambuf* old;
+    };
 
     std::string formatClock(long long seconds) {
         long long h = seconds / 3600;
@@ -177,8 +186,9 @@ namespace {
         void log(const std::string& message) {
             if (loggingAccess) {
                 try {
-                    std::filesystem::create_directories("jojo/log");
-                    std::ofstream logFile("jojo/log/history.log", std::ios::app);
+                        const auto logPath = JojoPaths::applicationDirectory() / "data" / "log" / "history.log";
+                        std::filesystem::create_directories(logPath.parent_path());
+                        std::ofstream logFile(logPath, std::ios::app);
                     if (logFile.is_open()) {
                         time_t now = time(nullptr);
                         char timeBuffer[20];
@@ -364,7 +374,7 @@ Kernel* g_kernel = nullptr;
         return "Windows";
     }
 
-Kernel::Kernel() : currentUser(nullptr), systemState(SystemState::LOGGED_OUT) {
+Kernel::Kernel() : currentUser(nullptr), systemState(SystemState::LOGGED_OUT), moduleExecutionDepth(0) {
     environment["SHELL"] = "jojo";
     environment["TERM"] = "jojo-console";
     environment["VERSION"] = kProgramVersion;
@@ -404,21 +414,18 @@ void Kernel::boot() {
     SYSTEM_INFO sysInfo;
     GetNativeSystemInfo(&sysInfo);
     logs::log("System booted. Version: " + std::string(kProgramVersion) + ", Windows: " + detectWindowsVersion() + ", Arch: " + cpuArchName(sysInfo.wProcessorArchitecture));
+    const auto installedDirectory = JojoPaths::installedModulesDirectory();
     try {
-        std::vector<std::filesystem::path> moduleDirectories = {
-            std::filesystem::current_path() / "downloads" / "package_repo",
-            std::filesystem::current_path() / "jojo" / "downloads" / "package_repo",
-            std::filesystem::current_path() / "src" / "jojo" / "usr" / "downloads" / "package_repo",
-            std::filesystem::current_path() / "jojo" / "src" / "jojo" / "usr" / "downloads" / "package_repo"
-        };
-        for (const auto& directory : moduleDirectories) {
-            if (!std::filesystem::exists(directory)) continue;
-            for (const auto& entry : std::filesystem::directory_iterator(directory)) {
-                if (entry.path().extension() == ".pkg") loadModulePackage(entry.path().string());
+        std::filesystem::create_directories(installedDirectory);
+        for (const auto& entry : std::filesystem::directory_iterator(installedDirectory)) {
+            if (entry.is_regular_file() && entry.path().extension() == ".pkg" &&
+                !loadModulePackage(entry.path().string())) {
+                logs::log("Installed module failed to load: " + entry.path().string());
             }
         }
-    } catch (...) {
-        logs::log("Module scan failed during boot.");
+    } catch (const std::filesystem::filesystem_error& error) {
+        logs::log("Module scan failed during boot: " + std::string(error.what()));
+        Console::errormsg("MODULE_ERROR", "Could not scan installed modules: " + std::string(error.what()));
     }
     loadConfig();
 }
@@ -427,9 +434,16 @@ bool Kernel::loadModulePackage(const std::string& packagePath) {
     std::ifstream input(packagePath);
     if (!input) return false;
 
+    struct ModuleCommandDefinition {
+        std::string name;
+        std::string description;
+        std::vector<std::string> body;
+    };
     std::string moduleName;
-    std::string moduleVersion = "1.0";
-    std::vector<std::pair<std::string, std::string>> moduleCommands;
+    std::string moduleVersion = "1.0.0";
+    std::string moduleDescription;
+    std::vector<ModuleCommandDefinition> moduleCommands;
+    ModuleCommandDefinition* currentCommand = nullptr;
     std::string line;
     while (std::getline(input, line)) {
         const auto first = line.find_first_not_of(" \t\r\n");
@@ -438,23 +452,43 @@ bool Kernel::loadModulePackage(const std::string& packagePath) {
         line = line.substr(first, last - first + 1);
         if (line.rfind("module ", 0) == 0) {
             moduleName = line.substr(7);
+            currentCommand = nullptr;
             continue;
         }
         if (line.rfind("version ", 0) == 0) {
             moduleVersion = line.substr(8);
+            currentCommand = nullptr;
+            continue;
+        }
+        if (line.rfind("description ", 0) == 0) {
+            moduleDescription = line.substr(12);
+            currentCommand = nullptr;
             continue;
         }
         if (line.rfind("command ", 0) == 0) {
             std::string definition = line.substr(8);
             const auto separator = definition.find_first_of(" \t");
+            ModuleCommandDefinition command;
+            command.name = definition.substr(0, separator);
             if (separator != std::string::npos) {
-                const auto messageStart = definition.find_first_not_of(" \t", separator);
-                if (messageStart != std::string::npos) {
-                    moduleCommands.emplace_back(definition.substr(0, separator),
-                        definition.substr(messageStart));
-                }
+                const auto descriptionStart = definition.find_first_not_of(" \t", separator);
+                if (descriptionStart != std::string::npos) command.description = definition.substr(descriptionStart);
             }
+            moduleCommands.push_back(std::move(command));
+            currentCommand = &moduleCommands.back();
+            continue;
         }
+        if (line == "end") {
+            currentCommand = nullptr;
+            continue;
+        }
+        if (currentCommand) {
+            if (line.rfind("run ", 0) == 0) line = line.substr(4);
+            currentCommand->body.push_back(line);
+            continue;
+        }
+        logs::log("Module manifest has an unknown directive: " + line);
+        return false;
     }
 
     moduleName = toLower(moduleName);
@@ -462,8 +496,11 @@ bool Kernel::loadModulePackage(const std::string& packagePath) {
 
     std::unordered_map<std::string, bool> seenCommands;
     for (const auto& command : moduleCommands) {
-        const std::string commandName = toLower(command.first);
+        const std::string commandName = toLower(command.name);
         if (commandName.empty() || !seenCommands.emplace(commandName, true).second) return false;
+        if (!std::all_of(commandName.begin(), commandName.end(), [](unsigned char character) {
+            return std::isalnum(character) || character == '_' || character == '-';
+        })) return false;
         const auto existing = commands.find(commandName);
         if (existing != commands.end() &&
             !(moduleName == "network-monitor" && existing->second.moduleName == moduleName)) {
@@ -475,17 +512,55 @@ bool Kernel::loadModulePackage(const std::string& packagePath) {
     if (moduleName == "network-monitor") registerNetworkMonitor();
     ModuleInfo info{moduleName, moduleVersion, packagePath, {}};
     for (const auto& command : moduleCommands) {
-        const std::string commandName = toLower(command.first);
-        const std::string message = command.second;
+        const std::string commandName = toLower(command.name);
+        const std::string description = command.description;
+        const std::vector<std::string> body = command.body;
         if (commands.find(commandName) == commands.end()) {
-            addCommand(commandName, [moduleName, message](const Command&) {
-                Console::println("\033[1;32m[" + moduleName + "]\033[0m " + message);
+            addCommand(commandName, [this, moduleName, description, body](const Command& commandArgs) {
+                if (body.empty()) {
+                    Console::println("\033[1;32m[" + moduleName + "]\033[0m " + description);
+                    return;
+                }
+                if (moduleExecutionDepth >= 16) {
+                    Console::errormsg("MODULE_ERROR", "Maximum nested module call depth reached");
+                    return;
+                }
+                struct InvocationGuard {
+                    std::unordered_map<std::string, std::string>& environment;
+                    unsigned int& depth;
+                    std::unordered_map<std::string, std::string> previousEnvironment;
+                    ~InvocationGuard() {
+                        environment = std::move(previousEnvironment);
+                        --depth;
+                    }
+                };
+                auto savedEnvironment = environment;
+                environment["MODULE_NAME"] = moduleName;
+                environment["MODULE_ARGC"] = std::to_string(commandArgs.args.size());
+                for (size_t index = 0; index < commandArgs.args.size(); ++index) {
+                    environment["MODULE_ARG_" + std::to_string(index + 1)] = commandArgs.args[index];
+                }
+                std::ostringstream source;
+                for (const auto& scriptLine : body) source << scriptLine << '\n';
+                ++moduleExecutionDepth;
+                InvocationGuard guard{environment, moduleExecutionDepth, std::move(savedEnvironment)};
+                ScriptEngine script([this](const std::string& scriptLine) {
+                    return executeLine(scriptLine);
+                });
+                std::string error;
+                try {
+                    if (!script.run(source.str(), error)) {
+                        Console::errormsg("MODULE_ERROR", moduleName + ": " + error);
+                    }
+                } catch (const std::exception& exception) {
+                    Console::errormsg("MODULE_ERROR", moduleName + ": " + exception.what());
+                }
             }, SystemState::GUEST, false, moduleName);
         }
         info.commandNames.push_back(commandName);
     }
     modules.emplace(moduleName, std::move(info));
-    logs::log("Module '" + moduleName + "' loaded from " + packagePath + ".");
+    logs::log("Module '" + moduleName + "' loaded (" + moduleVersion + "): " + moduleDescription);
     Console::println("\033[1;32mModule loaded: " + moduleName + " @ " + moduleVersion + "\033[0m");
     return true;
 }
@@ -518,7 +593,6 @@ void Kernel::initCommands() {
     addCommand("procctl", [this](const Command& cmd) { cmdProcctl(cmd); }, SystemState::GUEST, true);
     addCommand("logaccess", [this](const Command& cmd) {logs::logaccess(cmd);}, SystemState::GUEST, true);
     addCommand("user", [this](const Command& cmd) { cmdUser(cmd); }, SystemState::GUEST);
-    addCommand("window", [this](const Command& cmd) { cmdWindow(cmd); }, SystemState::GUEST);
     addCommand("env", [this](const Command& cmd) { cmdEnv(cmd); }, SystemState::GUEST);
     addCommand("export", [this](const Command& cmd) { cmdExport(cmd); }, SystemState::GUEST);
     addCommand("unset", [this](const Command& cmd) { cmdUnset(cmd); }, SystemState::GUEST);
@@ -529,7 +603,6 @@ void Kernel::initCommands() {
     if (fileSystem) fileSystem->registerCommands(this);
     // sysctl and instalator are global module objects
     sysctl.sysctl_init();
-    instl.listAvailable(); // no-op call to ensure linkage (modules will register below)
     // actual module registration
     instl.registerCommands(this);
     sysctl.registerCommands(this);
@@ -541,17 +614,11 @@ Command Kernel::parseCommand(const std::string& input) {
     std::string current;
     bool inQuotes = false;
     char quoteChar = 0;
-    bool escaped = false;
-
-    for (char ch : input) {
-        if (escaped) {
-            current.push_back(ch);
-            escaped = false;
-            continue;
-        }
-
-        if (ch == '\\') {
-            escaped = true;
+    for (size_t i = 0; i < input.size(); ++i) {
+        const char ch = input[i];
+        if (ch == '\\' && i + 1 < input.size() &&
+            (input[i + 1] == '"' || input[i + 1] == '\'' || input[i + 1] == '\\')) {
+            current.push_back(input[++i]);
             continue;
         }
 
@@ -625,15 +692,13 @@ bool Kernel::userExists(const std::string& login) const { //check if user with g
         [&](const User& u) { return u.username == login; });
 }
 
-void Kernel::run() { //main loop
+void Kernel::run() { //main loop of the kernel
     std::string input;
     while (true) {
         std::cout << Console::buildPrompt("", systemState, currentUser);
-        std::getline(std::cin, input);
-
+        if (!std::getline(std::cin, input)) break;   // EOF / закритий stdin
         if (input == "exit") break;
         if (input.empty()) continue;
-
         executeLine(input);
     }
 }
@@ -674,33 +739,31 @@ bool Kernel::executeLine(const std::string& input) {
             } else if (!authorizeCommand(found->second)) {
                 result = false;
             } else {
-                bool inWindow = false;
                 std::string outputPath;
                 std::vector<std::string> cleanArgs;
                 for (size_t index = 0; index < command.args.size(); ++index) {
-                    if (command.args[index] == "--in_window") inWindow = true;
-                    else if (command.args[index] == "-to" && index + 1 < command.args.size()) outputPath = command.args[++index];
+                    if (command.args[index] == "-to" && index + 1 < command.args.size()) outputPath = command.args[++index];
                     else cleanArgs.push_back(command.args[index]);
                 }
                 command.args = std::move(cleanArgs);
-                std::unique_ptr<std::ostringstream> captured;
-                std::streambuf* oldBuffer = nullptr;
-                if (inWindow) {
-                    const auto id = windowManager.createWindow(command.name);
-                    Console::println("[window " + std::to_string(id) + "] " + command.name);
+                const int errorsBefore = Console::errorCount();
+                std::string captured;
+                {
+                    std::unique_ptr<CoutRedirect> redirect;
+                    if (!outputPath.empty()) redirect = std::make_unique<CoutRedirect>();
+                    try {
+                        handleCommand(command);
+                    } catch (const std::exception& e) {
+                        Console::errormsg("INTERNAL", e.what());
+                    }
+                    if (redirect) captured = redirect->str();
                 }
                 if (!outputPath.empty()) {
-                    captured = std::make_unique<std::ostringstream>();
-                    oldBuffer = std::cout.rdbuf(captured->rdbuf());
+                    std::string error;
+                    if (!fileSystem->saveText(outputPath, captured, error))
+                        Console::errormsg("IO_ERROR", error);
                 }
-                handleCommand(command);
-                if (oldBuffer) {
-                    std::cout.rdbuf(oldBuffer);
-                    std::ofstream output(outputPath, std::ios::trunc);
-                    if (output) output << captured->str();
-                    else Console::errormsg("IO_ERROR", "cannot write output file");
-                }
-                result = true;
+                result = Console::errorCount() == errorsBefore;
             }
         }
         if (part.second == "&&") shouldRun = result;
@@ -861,17 +924,15 @@ void Kernel::cmdHelp(const Command& cmd) {
     Console::println("  ps - List running processes (duplicates shown as xN)");
     Console::println("  time sys - Show system + session uptime");
     Console::println("  time <process> --process - Show process uptime");
-    Console::println("  jojo --version - Show GUI-style system page");
+    Console::println("  jojo --version - Show system information");
     Console::println("  instalator - Open installer tool");
-    Console::println("  install <package> - Install package from repository index");
+    Console::println("  install <name|#index> - Install package by name or catalog index");
     Console::println("  systemctl <command> [args] - Manage services");
     Console::println("  git clone <url> [directory] - Clone a Git repository into the current directory");
     Console::println("  exit - Exit the terminal");
-    Console::println("  window create|list|focus|close - Manage kernel windows");
     Console::println("  env [NAME] - Show environment variables");
     Console::println("  export NAME=value - Set an environment variable");
     Console::println("  unset NAME - Remove an environment variable");
-    Console::println("  <command> --in_window - Run a command in a separate window context");
     Console::println("  <command> -to <file> - Write command output to a file");
 
     if (!cmd.args.empty() && cmd.args[0] == "-e") {
@@ -882,31 +943,6 @@ void Kernel::cmdHelp(const Command& cmd) {
         Console::println("ACCES_DENIED - You don't have permission to do this");
         Console::println("INVALID_TARGET - The specified target cannot be used for action");
         Console::println("ALREADY_EXISTS - The specified item already exists");
-    }
-}
-
-void Kernel::cmdWindow(const Command& cmd) {
-    if (cmd.args.empty() || cmd.args[0] == "list") {
-        for (const auto& window : windowManager.windows()) {
-            Console::println(std::to_string(window.id) + " " + window.title +
-                (window.focused ? " [focused]" : ""));
-        }
-        return;
-    }
-    const std::string action = toLower(cmd.args[0]);
-    if (action == "create") {
-        const std::string title = cmd.args.size() > 1 ? cmd.args[1] : "jojo-window";
-        Console::println("window " + std::to_string(windowManager.createWindow(title)) + " created");
-    } else if ((action == "close" || action == "focus") && cmd.args.size() > 1) {
-        try {
-            const auto id = static_cast<std::uint32_t>(std::stoul(cmd.args[1]));
-            const bool success = action == "close" ? windowManager.closeWindow(id) : windowManager.focusWindow(id);
-            if (!success) Console::errormsg("INVALID_TARGET", "window not found");
-        } catch (const std::exception&) {
-            Console::errormsg("INVALID_TARGET", "window id must be numeric");
-        }
-    } else {
-        Console::errormsg("MISSING_ACTION", "Usage: window create|list|focus <id>|close <id>");
     }
 }
 
@@ -960,11 +996,7 @@ void Kernel::cmdModule(const Command& cmd) {
         return;
     }
     if (action == "unload") {
-        if (!unloadModule(cmd.args[1])) {
-            Console::errormsg("NO_MODULE", "Module is not loaded");
-        } else {
-            Console::println("Module unloaded: " + toLower(cmd.args[1]));
-        }
+        instl.uninstall(cmd.args[1]);
         return;
     }
     Console::errormsg("MISSING_ACTION", "Usage: module load <file.pkg> | module unload <name>");
@@ -974,6 +1006,17 @@ bool Kernel::unloadModule(const std::string& name) {
     const std::string key = toLower(name);
     auto module = modules.find(key);
     if (module == modules.end()) return false;
+    const auto installedDirectory = std::filesystem::weakly_canonical(
+        JojoPaths::installedModulesDirectory());
+    const auto packagePath = std::filesystem::weakly_canonical(module->second.packagePath);
+    const auto relativePackage = packagePath.lexically_relative(installedDirectory);
+    if (!relativePackage.empty() && *relativePackage.begin() != "..") {
+        std::error_code error;
+        if (!std::filesystem::remove(packagePath, error) || error) {
+            logs::log("Could not remove installed module package '" + key + "': " + error.message());
+            return false;
+        }
+    }
     for (auto command = commands.begin(); command != commands.end();) {
         if (command->second.moduleName == key) command = commands.erase(command);
         else ++command;
@@ -981,6 +1024,10 @@ bool Kernel::unloadModule(const std::string& name) {
     logs::log("Module '" + key + "' unloaded.");
     modules.erase(module);
     return true;
+}
+
+bool Kernel::unloadModulePackage(const std::string& name) {
+    return unloadModule(name);
 }
 
 void Kernel::cmdEnv(const Command& cmd) {
@@ -1236,7 +1283,7 @@ void Kernel::cmdRead(const Command& cmd) { //read and cat do the same thing
         return;
     }
     fileSystem->readFile(cmd.args[0]);
-    logs::log("File '" + cmd.args[0] + "'was read.");
+    logs::log("File '" + cmd.args[0] + "' was read.");
 }
 
 void Kernel::cmdWrite(const Command& cmd) { //overwrite file
@@ -1268,7 +1315,7 @@ void Kernel::cmdAppend(const Command& cmd) { //append to file
     }
 
     fileSystem->writeFile(cmd.args[0], text, true);
-    logs::log(currentRoleName() + "appended to" + cmd.args[0]);
+    logs::log(currentRoleName() + " appended to " + cmd.args[0]);
 }
 
 void Kernel::cmdNano(const Command& cmd) {
@@ -1582,85 +1629,31 @@ std::string Kernel::currentPathLabel() const {
 }
 
 void Kernel::loadConfig() {
-    try {
-        std::vector<std::filesystem::path> candidates;
-        const std::filesystem::path cwd = std::filesystem::current_path();
-        candidates.push_back(cwd / "var" / "config.txt");
-        candidates.push_back(cwd / "jojo" / "var" / "config.txt");
-        candidates.push_back(cwd / "config.txt");
+    const auto configPath = JojoPaths::startupConfiguration();
+    if (!std::filesystem::exists(configPath)) return;
 
-        // also check executable directory and parent directories
-        try {
-            char exePathBuf[MAX_PATH];
-            if (GetModuleFileNameA(NULL, exePathBuf, MAX_PATH) > 0) {
-                std::filesystem::path exePath(exePathBuf);
-                auto exeDir = exePath.parent_path();
-                candidates.push_back(exeDir / "jojo" / "var" / "config.txt");
-                candidates.push_back(exeDir / "var" / "config.txt");
-                candidates.push_back(exeDir / "config.txt");
-                auto parent = exeDir.parent_path();
-                if (!parent.empty()) {
-                    candidates.push_back(parent / "jojo" / "var" / "config.txt");
-                    candidates.push_back(parent / "var" / "config.txt");
-                }
-            }
-        } catch (...) {
-            // ignore
+    std::ifstream input(configPath);
+    if (!input) {
+        Console::errormsg("CONFIG_ERROR", "Could not read startup configuration: " + configPath.string());
+        return;
+    }
+    std::string line;
+    size_t lineNumber = 0;
+    while (std::getline(input, line)) {
+        ++lineNumber;
+        const auto first = line.find_first_not_of(" \t\r\n");
+        if (first == std::string::npos || line[first] == '#') continue;
+        if (!executeLine(line.substr(first))) {
+            logs::log("Startup configuration command failed at line " +
+                std::to_string(lineNumber) + ".");
         }
-
-        std::filesystem::path configPath;
-        for (const auto& candidate : candidates) {
-            if (!candidate.empty() && std::filesystem::exists(candidate)) {
-                configPath = candidate;
-                break;
-            }
-        }
-
-        if (configPath.empty()) {
-            return;
-        }
-
-        std::ifstream in(configPath);
-        if (!in) {
-            return;
-        }
-
-        std::string line;
-        int executed = 0;
-        while (std::getline(in, line)) {
-            auto trim = [](std::string value) {
-                const auto first = value.find_first_not_of(" \t\r\n");
-                if (first == std::string::npos) {
-                    return std::string();
-                }
-                const auto last = value.find_last_not_of(" \t\r\n");
-                return value.substr(first, last - first + 1);
-            };
-
-            std::string trimmed = trim(line);
-            if (trimmed.empty() || trimmed[0] == '#') {
-                continue;
-            }
-
-            Command cmd = parseCommand(trimmed);
-            if (!cmd.name.empty()) {
-                handleCommand(cmd);
-                ++executed;
-            }
-        }
-
-        if (executed > 0) {
-            logs::log("Startup config executed from " + configPath.string() + ".");
-        }
-    } catch (...) {
-        // ignore startup config errors
     }
 }
 
 void Kernel::loadUsers() {
     users.clear();
     try {
-        std::filesystem::path p = std::filesystem::current_path() / "var" / "users.txt";
+        const std::filesystem::path p = JojoPaths::userDatabase();
         std::ifstream in(p);
         if (!in) return;
         std::string line;
@@ -1681,15 +1674,15 @@ void Kernel::loadUsers() {
             }
         }
         logs::log("User data loaded. " + std::to_string(users.size()) + " users found.");
-    } catch (...) {
-        // ignore
+    } catch (const std::filesystem::filesystem_error& error) {
+        logs::log("User database could not be read: " + std::string(error.what()));
     }
 }
 
 bool Kernel::saveUsers() {
     std::filesystem::path temporaryPath;
     try {
-        std::filesystem::path dir = std::filesystem::current_path() / "var";
+        std::filesystem::path dir = JojoPaths::userDatabase().parent_path();
         std::filesystem::create_directories(dir);
         std::filesystem::path p = dir / "users.txt";
         temporaryPath = p;
@@ -1728,7 +1721,7 @@ bool Kernel::saveUsers() {
 
 void Kernel::cmdProcctl(const Command& cmd) {
     // check if package enabled flag exists
-    std::filesystem::path flag = std::filesystem::current_path() / "var" / "process_control_enabled";
+    std::filesystem::path flag = JojoPaths::applicationDirectory() / "data" / "process_control_enabled";
     if (!std::filesystem::exists(flag)) {
         Console::errormsg("ACCES_DENIED", "Process control package not installed.");
         return;
@@ -1766,7 +1759,14 @@ void Kernel::cmdProcctl(const Command& cmd) {
             Console::errormsg("MISSING_ACTION", "Usage: procctl kill <pid>");
             return;
         }
-        int pid = std::stoi(cmd.args[1]);
+        const std::string& arg = cmd.args[1];
+        unsigned long pid = 0;
+        size_t used = 0;
+        try { pid = std::stoul(arg, &used); } catch (...) { used = 0; }
+        if (used != arg.size() || pid == 0) {
+            Console::errormsg("INVALID_TARGET", "Usage: procctl kill <pid>");
+            return;
+        }
         HANDLE proc = OpenProcess(PROCESS_TERMINATE, FALSE, static_cast<DWORD>(pid));
         if (!proc) {
             Console::errormsg("PROCESS_ERROR", "Failed to open process.");

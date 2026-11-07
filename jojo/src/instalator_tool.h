@@ -11,5 +11,6 @@ public:
     void listAvailable() const;
     void search(const std::string& filter) const;
     void showInfo(const std::string& package) const;
+    void configureRepository(const std::vector<std::string>& args) const;
     void registerCommands(class Kernel* kernel);
-}; 
+};

@@ -1,0 +1,9 @@
+module file-tools
+version 1.0.0
+description Example file helper commands implemented with the JOJO scripting API.
+command touch Create a text file inside the current virtual directory.
+run mkfile "$MODULE_ARG_1"
+end
+command showpath Show the current virtual directory.
+run where
+end

@@ -1,5 +1,6 @@
 #include "console.h"
 #include "kernel.h"
+#include <exception>
 
 int main() {
     Console::init();
@@ -7,7 +8,11 @@ int main() {
     Kernel kernel;
     g_kernel = &kernel;
     kernel.boot();
-    kernel.run();
+    try {
+        kernel.run();
+    } catch (const std::exception& e) {
+        Console::errormsg("FATAL", e.what());
+    }
 
     return 0;
 }

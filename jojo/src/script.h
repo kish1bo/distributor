@@ -11,6 +11,8 @@ public:
     bool run(const std::string& source, std::string& error) const;
 
 private:
+    struct Budget { unsigned long steps = 0; unsigned long long sleptMs = 0; };
+    mutable Budget budget;
     ExecuteCommand executeCommand;
     bool executeLine(const std::string& line, std::string& error) const;
 };

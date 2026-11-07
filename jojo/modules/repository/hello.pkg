@@ -1,0 +1,9 @@
+module hello
+version 1.0.0
+description A small example module that demonstrates executable JOJO module scripts.
+command greet Print a greeting with an optional name.
+run echo "Hello from JOJO, $MODULE_ARG_1"
+end
+command greet-twice Print the greeting two times.
+run echo "Hello from JOJO, $MODULE_ARG_1" 2
+end

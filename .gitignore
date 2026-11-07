@@ -5,3 +5,27 @@
 /jojo/jojo/var
 /jojo/jojo/var/*
 /.exe
+
+# Local developer utilities are intentionally not published with the OS.
+/jojo/tools/
+__pycache__/
+*.py[cod]
+
+# Generated binaries and compiler intermediates.
+*.exe
+*.dll
+*.obj
+*.o
+*.pdb
+*.ilk
+*.exp
+*.txt
+/jojo/build/
+/jojo/dist/
+/jojo/modules/installed/
+/jojo/modules/cache/
+/jojo/data/
+/jojo/src/data/
+/jojo/src/downloads/
+/jojo/src/jojo/usr/downloads/
+/jojo/src/jojo/var/
