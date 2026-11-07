@@ -1,3 +1,0 @@
-# JOJO declarative module package
-module hello
-command hello Hello from a downloaded JOJO module.
